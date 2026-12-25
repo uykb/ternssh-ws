@@ -1,10 +1,12 @@
 import { Hono } from "hono";
+import { getBasicAuthClientKey } from "../db/basic-auth-lockout";
 import {
   ensureDefaultDashboard,
   getDefaultDashboard,
   updateDashboard,
 } from "../db/dashboards";
 import { resetUserData } from "../db/reset-user-data";
+import { writeAuditLog } from "../lib/audit";
 import type { Variables } from "../types";
 
 export const dashboardRoutes = new Hono<{
@@ -40,8 +42,24 @@ dashboardRoutes.put("/", async (c) => {
 
 dashboardRoutes.post("/reset", async (c) => {
   const user = c.get("user");
+  const principal = c.get("principal");
+  const actorId = principal?.email ?? principal?.actorUserId ?? user.id;
+  const requestId = c.res.headers.get("X-Request-Id") ?? undefined;
+  const ip = getBasicAuthClientKey(c.req.raw, c.env);
+
   try {
     const dashboard = await resetUserData(c.env.DB, user.id);
+    await writeAuditLog(c.env.DB, {
+      userId: user.id,
+      actorId,
+      requestId,
+      action: "user_data.reset",
+      targetType: "user",
+      targetId: user.id,
+      riskLevel: "high",
+      result: "success",
+      ip,
+    });
     return c.json(dashboard);
   } catch (error) {
     console.error("reset user data failed", error);

@@ -7,12 +7,25 @@ interface LockoutRow {
   locked_until: string | null;
 }
 
-export function getBasicAuthClientKey(request: Request): string {
-  return (
-    request.headers.get("CF-Connecting-IP")?.trim() ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "unknown"
-  );
+export function getBasicAuthClientKey(request: Request, env?: Env): string {
+  const cfIp = request.headers.get("CF-Connecting-IP")?.trim();
+  if (cfIp) {
+    return cfIp;
+  }
+
+  const trustProxy =
+    env?.TRUST_PROXY === "true" || env?.TRUST_PROXY === "1";
+  if (trustProxy) {
+    const forwarded = request.headers
+      .get("X-Forwarded-For")
+      ?.split(",")[0]
+      ?.trim();
+    if (forwarded) {
+      return forwarded;
+    }
+  }
+
+  return "unknown";
 }
 
 async function getLockout(

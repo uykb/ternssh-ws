@@ -1,15 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { AuditLogsSection } from "@/components/AuditLogsSection";
 import { LanguageSelect } from "@/components/LanguageSelect";
 import { LayoutImportExportSection } from "@/components/LayoutImportExportSection";
+import { NetworkProfilesSection } from "@/components/NetworkProfilesSection";
 import { SiteNameField } from "@/components/SiteNameField";
 import { StatusPollIntervalSection } from "@/components/StatusPollIntervalSection";
+import { GlassTabs } from "@/components/ui/glass-tabs";
 import { Modal } from "@/components/Modal";
 import { PersonalizationSection } from "@/components/PersonalizationSection";
 import { SecuritySection } from "@/components/SecuritySection";
 import { Button } from "@/components/ui/button";
-import { useT } from "@/i18n";
+import { useI18n } from "@/i18n";
 import { api, type MeResponse } from "@/lib/api";
 import { useResetAllSettings } from "@/lib/use-reset-all-settings";
+import { useViewport } from "@/lib/use-viewport";
 import { cn } from "@/lib/utils";
 
 interface SettingsDialogProps {
@@ -17,10 +21,24 @@ interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-type SettingsSection = "general" | "security" | "personalization";
+type SettingsSection =
+  | "general"
+  | "security"
+  | "network"
+  | "audit"
+  | "personalization";
 
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
-  const t = useT();
+  const { t, locale } = useI18n();
+  const tf = useCallback(
+    (key: string, zhFallback: string, enFallback: string) => {
+      const translated = t(key);
+      if (translated !== key) return translated;
+      return locale === "zh" ? zhFallback : enFallback;
+    },
+    [locale, t],
+  );
+  const { isMobile } = useViewport();
   const resetAllSettings = useResetAllSettings();
   const [section, setSection] = useState<SettingsSection>("general");
   const [authMode, setAuthMode] = useState<MeResponse["authMode"] | null>(null);
@@ -30,19 +48,26 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   const settingsSections: Array<{
     id: SettingsSection;
-    labelKey:
-      | "header.settingsGeneral"
-      | "header.settingsSecurity"
-      | "header.personalization";
+    label: string;
     visible: boolean;
   }> = [
-    { id: "general", labelKey: "header.settingsGeneral", visible: true },
+    { id: "general", label: t("header.settingsGeneral"), visible: true },
     {
       id: "security",
-      labelKey: "header.settingsSecurity",
+      label: t("header.settingsSecurity"),
       visible: authMode === "basic",
     },
-    { id: "personalization", labelKey: "header.personalization", visible: true },
+    {
+      id: "network",
+      label: tf("header.settingsNetwork", "网络通道", "Network"),
+      visible: true,
+    },
+    {
+      id: "audit",
+      label: tf("header.settingsAudit", "审计日志", "Audit Logs"),
+      visible: true,
+    },
+    { id: "personalization", label: t("header.personalization"), visible: true },
   ];
 
   useEffect(() => {
@@ -92,40 +117,66 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   };
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} className="max-w-2xl p-0">
-      <div className="flex items-center justify-between border-b border-[var(--color-border)] px-6 py-4">
-        <h2 className="text-lg font-semibold">{t("header.settings")}</h2>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      className={cn("p-0", !isMobile && "max-w-3xl overflow-hidden")}
+    >
+      <div className="flex items-center justify-between border-b border-[var(--glass-border)] px-5 py-3.5 sm:px-6 sm:py-4">
+        <h2 className="text-lg font-semibold tracking-[-0.01em]">{t("header.settings")}</h2>
         <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
           {t("common.close")}
         </Button>
       </div>
 
-      <div className="flex min-h-[28rem]">
-        <nav
-          className="flex w-36 shrink-0 flex-col gap-1 border-r border-[var(--color-border)] bg-[var(--color-secondary)]/40 p-2"
-          aria-label={t("header.settings")}
-        >
-          {settingsSections
-            .filter((item) => item.visible)
-            .map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={cn(
-                  "rounded px-3 py-2 text-left text-sm transition-colors",
-                  section === item.id
-                    ? "bg-[var(--color-card)] font-medium text-[var(--color-foreground)] shadow-sm"
-                    : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-secondary)] hover:text-[var(--color-foreground)]",
-                )}
-                aria-current={section === item.id ? "page" : undefined}
-                onClick={() => setSection(item.id)}
-              >
-                {t(item.labelKey)}
-              </button>
-            ))}
-        </nav>
+      {isMobile && (
+        <div className="border-b border-[var(--glass-border)]">
+          <div className="overflow-x-auto overscroll-x-contain scroll-px-4 px-4 py-2.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <GlassTabs<SettingsSection>
+              size="sm"
+              className="w-max min-w-full"
+              value={section}
+              onChange={setSection}
+              aria-label={t("header.settings")}
+              options={settingsSections
+                .filter((item) => item.visible)
+                .map((item) => ({
+                  value: item.id,
+                  label: item.label,
+                }))}
+            />
+          </div>
+        </div>
+      )}
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
+      <div className={cn("flex", !isMobile && "min-h-[30rem] max-h-[calc(90dvh-4.25rem)]")}>
+        {!isMobile && (
+          <nav
+            className="flex w-44 shrink-0 flex-col gap-1 border-r border-[var(--glass-border)] bg-[var(--color-secondary)]/30 p-2.5"
+            aria-label={t("header.settings")}
+          >
+            {settingsSections
+              .filter((item) => item.visible)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={cn(
+                    "cursor-pointer rounded-xl px-3 py-2 text-left text-sm transition-colors",
+                    section === item.id
+                      ? "glass-pill font-medium text-[var(--color-foreground)]"
+                      : "text-[var(--color-muted-foreground)] hover:bg-[var(--glass-pill-bg)] hover:text-[var(--color-foreground)]",
+                  )}
+                  aria-current={section === item.id ? "page" : undefined}
+                  onClick={() => setSection(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+          </nav>
+        )}
+
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5 sm:p-6">
           {section === "general" && (
             <section className="space-y-6">
               <div>
@@ -166,7 +217,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 )}
 
                 {resetStep === 1 && (
-                  <div className="mt-3 space-y-3 rounded border border-[color-mix(in_oklch,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_oklch,var(--color-destructive)_8%,transparent)] p-3">
+                  <div className="mt-3 space-y-3 rounded-2xl border border-[color-mix(in_oklch,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_oklch,var(--color-destructive)_8%,transparent)] p-3.5">
                     <p className="text-sm">{t("settings.resetAllConfirm1")}</p>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -184,7 +235,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 )}
 
                 {resetStep === 2 && (
-                  <div className="mt-3 space-y-3 rounded border border-[color-mix(in_oklch,var(--color-destructive)_40%,transparent)] bg-[color-mix(in_oklch,var(--color-destructive)_12%,transparent)] p-3">
+                  <div className="mt-3 space-y-3 rounded-2xl border border-[color-mix(in_oklch,var(--color-destructive)_40%,transparent)] bg-[color-mix(in_oklch,var(--color-destructive)_12%,transparent)] p-3.5">
                     <p className="text-sm font-medium">
                       {t("settings.resetAllConfirm2")}
                     </p>
@@ -209,6 +260,10 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           )}
 
           {section === "security" && authMode === "basic" && <SecuritySection />}
+
+          {section === "network" && <NetworkProfilesSection />}
+
+          {section === "audit" && <AuditLogsSection />}
 
           {section === "personalization" && <PersonalizationSection />}
         </div>

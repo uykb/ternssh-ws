@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TerminalThemeSettings } from "@/components/TerminalThemeSettings";
 import { Modal } from "@/components/Modal";
 import { Button } from "@/components/ui/button";
+import { GlassSlider } from "@/components/ui/glass-slider";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
 import {
@@ -112,18 +113,17 @@ export function TerminalSettingsDialog({
               {config.fontSize}px
             </span>
           </div>
-          <input
+          <GlassSlider
             id="widget-terminal-font-size"
-            type="range"
             min={MIN_TERMINAL_FONT_SIZE}
             max={MAX_TERMINAL_FONT_SIZE}
             step={1}
             value={config.fontSize}
-            className="h-2 w-full cursor-pointer accent-[var(--color-primary)]"
-            onChange={(event) =>
+            aria-label={t("terminal.fontSize")}
+            onChange={(fontSize) =>
               setConfig((current) => ({
                 ...current,
-                fontSize: Number(event.target.value),
+                fontSize,
               }))
             }
           />

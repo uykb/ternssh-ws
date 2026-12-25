@@ -1,3 +1,4 @@
+import { GlassSlider } from "@/components/ui/glass-slider";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
 import {
@@ -14,19 +15,18 @@ export function WidgetOpacitySlider() {
     <div className="grid gap-2">
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="app-widget-opacity">{t("header.widgetOpacity")}</Label>
-        <span className="text-xs tabular-nums text-[var(--color-muted-foreground)]">
+        <span className="text-xs font-medium tabular-nums text-[var(--color-muted-foreground)]">
           {widgetOpacity}%
         </span>
       </div>
-      <input
+      <GlassSlider
         id="app-widget-opacity"
-        type="range"
         min={WIDGET_OPACITY_MIN}
         max={WIDGET_OPACITY_MAX}
         step={5}
         value={widgetOpacity}
-        className="h-2 w-full cursor-pointer accent-[var(--color-primary)]"
-        onChange={(event) => setWidgetOpacity(Number(event.target.value))}
+        aria-label={t("header.widgetOpacity")}
+        onChange={setWidgetOpacity}
       />
       <p className="text-[11px] text-[var(--color-muted-foreground)]">
         {t("header.widgetOpacityHint")}

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { Trash2, Upload } from "lucide-react";
+import { KeyRound, Trash2, Upload, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { GlassSelect } from "@/components/ui/glass-select";
+import { GlassSwitch } from "@/components/ui/glass-switch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
-import {
-  isEncryptedOpenSSHPrivateKey,
-  parsePrivateKeyCredential,
-} from "@/lib/private-key-credential";
+import { isEncryptedOpenSSHPrivateKey } from "@/lib/private-key-credential";
 import {
   privateKeyLabelFromFile,
   readPrivateKeyFile,
@@ -23,6 +24,8 @@ interface PrivateKeyFieldProps {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  selectedKeyId?: string;
+  onSelectedKeyIdChange?: (id: string) => void;
   passphrase: string;
   onPassphraseChange: (value: string) => void;
   saveKey: boolean;
@@ -37,6 +40,8 @@ export function PrivateKeyField({
   id,
   value,
   onChange,
+  selectedKeyId: controlledSelectedId,
+  onSelectedKeyIdChange,
   passphrase,
   onPassphraseChange,
   saveKey,
@@ -49,12 +54,24 @@ export function PrivateKeyField({
   const t = useT();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [savedKeys, setSavedKeys] = useState<SavedPrivateKey[]>([]);
-  const [selectedKeyId, setSelectedKeyId] = useState("");
+  const [internalSelectedId, setInternalSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const encrypted = isEncryptedOpenSSHPrivateKey(value);
+
+  const selectedKeyId =
+    controlledSelectedId !== undefined
+      ? controlledSelectedId
+      : internalSelectedId;
+
+  const setSelectedKeyId = (nextId: string) => {
+    if (controlledSelectedId === undefined) {
+      setInternalSelectedId(nextId);
+    }
+    onSelectedKeyIdChange?.(nextId);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -73,6 +90,8 @@ export function PrivateKeyField({
       cancelled = true;
     };
   }, []);
+
+  const selectedSaved = savedKeys.find((item) => item.id === selectedKeyId);
 
   const applyUploadedFile = async (file: File) => {
     setUploadError(null);
@@ -97,9 +116,8 @@ export function PrivateKeyField({
     if (!keyId) return;
     const saved = savedKeys.find((item) => item.id === keyId);
     if (!saved) return;
-    const parsed = parsePrivateKeyCredential(saved.content);
-    onChange(parsed.privateKey);
-    onPassphraseChange(parsed.passphrase ?? "");
+    onChange("");
+    onPassphraseChange("");
     onKeyNameChange(saved.name);
     onSaveKeyChange(false);
     setUploadFileName(null);
@@ -148,19 +166,22 @@ export function PrivateKeyField({
         <div className="grid gap-2">
           <Label htmlFor={`${id}-saved`}>{t("privateKey.savedKeys")}</Label>
           <div className="flex gap-2">
-            <select
+            <GlassSelect
               id={`${id}-saved`}
-              className="flex h-9 min-w-0 flex-1 bg-[var(--color-secondary)] px-3 text-sm"
+              className="min-w-0 flex-1"
               value={selectedKeyId}
               onChange={(event) => handleSelectSavedKey(event.target.value)}
             >
               <option value="">{t("privateKey.selectSavedKey")}</option>
               {savedKeys.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
+                  {item.maskedPreview
+                    ? `${item.name} (${item.maskedPreview})`
+                    : item.name}
+                  {item.encrypted ? ` · ${t("privateKey.encryptedBadge")}` : ""}
                 </option>
               ))}
-            </select>
+            </GlassSelect>
             {selectedKeyId && (
               <Button
                 type="button"
@@ -176,12 +197,39 @@ export function PrivateKeyField({
         </div>
       )}
 
+      {selectedSaved && (
+        <div className="glass-pill flex items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+            <span className="truncate font-medium text-[var(--color-foreground)]">
+              {t("privateKey.usingSaved", {
+                name: selectedSaved.name,
+                preview: selectedSaved.maskedPreview,
+              })}
+            </span>
+            {selectedSaved.encrypted && (
+              <Badge>{t("privateKey.encryptedBadge")}</Badge>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="h-6 w-6 shrink-0"
+            aria-label={t("common.close")}
+            onClick={() => setSelectedKeyId("")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
       <div
         className={cn(
-          "flex cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-4 py-5 text-center transition-colors",
+          "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed px-4 py-5 text-center transition-colors",
           dragOver
             ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10"
-            : "border-[var(--color-border)] bg-[var(--color-secondary)]/40 hover:bg-[var(--color-secondary)]/70",
+            : "border-[var(--glass-border)] bg-[var(--glass-pill-bg)] hover:bg-[var(--glass-pill-hover-bg)]",
         )}
         onClick={() => fileInputRef.current?.click()}
         onDragOver={handleDragOver}
@@ -220,53 +268,64 @@ export function PrivateKeyField({
         <p className="text-xs text-[var(--color-destructive)]">{uploadError}</p>
       )}
 
-      <textarea
+      <Textarea
         id={id}
-        className="min-h-28 w-full bg-[var(--color-secondary)] px-3 py-2 font-mono text-xs"
+        className="min-h-28 font-mono text-xs sm:text-xs"
         value={value}
         onChange={(event) => {
           onChange(event.target.value);
-          setSelectedKeyId("");
+          if (selectedKeyId) {
+            setSelectedKeyId("");
+          }
           setUploadFileName(null);
           setUploadError(null);
         }}
-        placeholder={placeholder ?? t("privateKey.pastePlaceholder")}
-        required={required}
+        placeholder={
+          selectedSaved
+            ? t("privateKey.manualOverridePlaceholder")
+            : (placeholder ?? t("privateKey.pastePlaceholder"))
+        }
+        required={required && !selectedKeyId}
       />
 
-      <div className="grid gap-2">
-        <Label htmlFor={`${id}-passphrase`}>{t("privateKey.passphrase")}</Label>
-        <Input
-          id={`${id}-passphrase`}
-          type="password"
-          value={passphrase}
-          onChange={(event) => onPassphraseChange(event.target.value)}
-          autoComplete="off"
-          placeholder={t("privateKey.passphraseHint")}
-        />
-        {encrypted && !passphrase.trim() && (
-          <p className="text-[11px] text-[var(--color-destructive)]">
-            {t("privateKey.encryptedDetected")}
-          </p>
-        )}
-      </div>
+      {!selectedKeyId && (
+        <>
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-passphrase`}>{t("privateKey.passphrase")}</Label>
+            <Input
+              id={`${id}-passphrase`}
+              type="password"
+              value={passphrase}
+              onChange={(event) => onPassphraseChange(event.target.value)}
+              autoComplete="off"
+              placeholder={t("privateKey.passphraseHint")}
+            />
+            {encrypted && !passphrase.trim() && (
+              <p className="text-[11px] text-[var(--color-destructive)]">
+                {t("privateKey.encryptedDetected")}
+              </p>
+            )}
+          </div>
 
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={saveKey}
-          onChange={(event) => onSaveKeyChange(event.target.checked)}
-        />
-        {t("privateKey.saveForLater")}
-      </label>
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-[13px]">{t("privateKey.saveForLater")}</span>
+            <GlassSwitch
+              size="sm"
+              checked={saveKey}
+              aria-label={t("privateKey.saveForLater")}
+              onChange={onSaveKeyChange}
+            />
+          </div>
 
-      {saveKey && (
-        <Input
-          id={`${id}-name`}
-          value={keyName}
-          onChange={(event) => onKeyNameChange(event.target.value)}
-          placeholder={t("privateKey.keyNamePlaceholder")}
-        />
+          {saveKey && (
+            <Input
+              id={`${id}-name`}
+              value={keyName}
+              onChange={(event) => onKeyNameChange(event.target.value)}
+              placeholder={t("privateKey.keyNamePlaceholder")}
+            />
+          )}
+        </>
       )}
     </div>
   );

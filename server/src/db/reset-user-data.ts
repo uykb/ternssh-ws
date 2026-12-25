@@ -17,7 +17,24 @@ export async function resetUserData(
   userId: string,
 ): Promise<DashboardWithWidgets> {
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
+
+  const hasNetworkProfiles = await tableExists(db, "network_profiles");
+  if (hasNetworkProfiles) {
+    await db
+      .prepare("UPDATE servers SET jump_server_id = NULL, network_profile_id = NULL WHERE user_id = ?")
+      .bind(userId)
+      .run();
+  }
+
   await db.prepare("DELETE FROM servers WHERE user_id = ?").bind(userId).run();
+
+  if (hasNetworkProfiles) {
+    await db
+      .prepare("DELETE FROM network_profiles WHERE user_id = ?")
+      .bind(userId)
+      .run();
+  }
+
   await db
     .prepare("UPDATE server_groups SET parent_id = NULL WHERE user_id = ?")
     .bind(userId)
@@ -41,6 +58,27 @@ export async function resetUserData(
   if (await tableExists(db, "saved_private_keys")) {
     await db
       .prepare("DELETE FROM saved_private_keys WHERE user_id = ?")
+      .bind(userId)
+      .run();
+  }
+
+  if (await tableExists(db, "server_host_keys")) {
+    await db
+      .prepare("DELETE FROM server_host_keys WHERE user_id = ?")
+      .bind(userId)
+      .run();
+  }
+
+  if (await tableExists(db, "audit_logs")) {
+    await db
+      .prepare("DELETE FROM audit_logs WHERE user_id = ?")
+      .bind(userId)
+      .run();
+  }
+
+  if (await tableExists(db, "user_ai_profiles")) {
+    await db
+      .prepare("DELETE FROM user_ai_profiles WHERE user_id = ?")
       .bind(userId)
       .run();
   }

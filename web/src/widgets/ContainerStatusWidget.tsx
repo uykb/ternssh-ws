@@ -1,4 +1,13 @@
-import { RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Play,
+  RefreshCw,
+  RotateCw,
+  ScrollText,
+  Square,
+  Terminal as TerminalIcon,
+} from "lucide-react";
+import { Modal } from "@/components/Modal";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { type Server, type TreeNode } from "@/lib/api";
@@ -9,6 +18,7 @@ import {
   type ServerSession,
 } from "@/lib/sessions";
 import { formatPollIntervalLabel } from "@/lib/status-widget-config";
+import { runTerminalCommand } from "@/lib/terminal-bridge";
 import { useSessionStatus } from "@/lib/use-session-status";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +28,14 @@ export interface ContainerStatusWidgetProps {
   sessions: Record<string, ServerSession>;
   tree: TreeNode[];
   pollIntervalMs: number;
+}
+
+type ContainerActionKind = "logs" | "shell" | "start" | "stop" | "restart";
+
+interface PendingContainerAction {
+  container: ContainerMetrics;
+  action: "stop" | "restart";
+  command: string;
 }
 
 function findServer(tree: TreeNode[], serverId: string): Server | null {
@@ -31,6 +49,31 @@ function findServer(tree: TreeNode[], serverId: string): Server | null {
     }
   }
   return null;
+}
+
+function safeContainerRef(id: string): string {
+  const shortId = id.slice(0, 12);
+  return /^[a-zA-Z0-9_.-]+$/.test(shortId) ? shortId : "";
+}
+
+function buildContainerCommand(
+  action: ContainerActionKind,
+  containerId: string,
+): string | null {
+  const ref = safeContainerRef(containerId);
+  if (!ref) return null;
+  switch (action) {
+    case "logs":
+      return `docker logs -f --tail 100 ${ref}`;
+    case "shell":
+      return `docker exec -it ${ref} sh`;
+    case "start":
+      return `docker start ${ref}`;
+    case "stop":
+      return `docker stop ${ref}`;
+    case "restart":
+      return `docker restart ${ref}`;
+  }
 }
 
 function containerStateClass(state: string): string {
@@ -61,10 +104,16 @@ function containerStateLabel(
 function ContainerRow({
   container,
   t,
+  onAction,
 }: {
   container: ContainerMetrics;
   t: (key: string) => string;
+  onAction: (container: ContainerMetrics, action: ContainerActionKind) => void;
 }) {
+  const isRunning = container.state === "running";
+  const actionBtnClass =
+    "glass-pill inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--color-foreground)] transition-colors hover:bg-[var(--glass-pill-hover-bg)] disabled:pointer-events-none disabled:opacity-35";
+
   return (
     <tr className="border-b border-[var(--color-border)]/60 last:border-b-0">
       <td className="px-2 py-1.5">
@@ -114,6 +163,65 @@ function ContainerRow({
       <td className="px-2 py-1.5 font-mono text-[10px] text-[var(--color-muted-foreground)]">
         {container.id.slice(0, 12)}
       </td>
+      <td className="px-2 py-1.5">
+        <div className="flex items-center justify-end gap-1">
+          <button
+            type="button"
+            className={actionBtnClass}
+            title={t("container.actionLogs")}
+            aria-label={t("container.actionLogs")}
+            onClick={() => onAction(container, "logs")}
+          >
+            <ScrollText className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!isRunning}
+            title={t("container.actionShell")}
+            aria-label={t("container.actionShell")}
+            onClick={() => onAction(container, "shell")}
+          >
+            <TerminalIcon className="h-3 w-3" />
+          </button>
+          {isRunning ? (
+            <button
+              type="button"
+              className={cn(
+                actionBtnClass,
+                "hover:text-[var(--color-destructive)]",
+              )}
+              title={t("container.actionStop")}
+              aria-label={t("container.actionStop")}
+              onClick={() => onAction(container, "stop")}
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={cn(
+                actionBtnClass,
+                "hover:text-[var(--color-success)]",
+              )}
+              title={t("container.actionStart")}
+              aria-label={t("container.actionStart")}
+              onClick={() => onAction(container, "start")}
+            >
+              <Play className="h-3 w-3 fill-current" />
+            </button>
+          )}
+          <button
+            type="button"
+            className={actionBtnClass}
+            title={t("container.actionRestart")}
+            aria-label={t("container.actionRestart")}
+            onClick={() => onAction(container, "restart")}
+          >
+            <RotateCw className="h-3 w-3" />
+          </button>
+        </div>
+      </td>
     </tr>
   );
 }
@@ -134,6 +242,64 @@ export function ContainerStatusWidget({
     session,
     pollIntervalMs,
   });
+
+  const [pendingAction, setPendingAction] =
+    useState<PendingContainerAction | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    kind: "info" | "error";
+    text: string;
+  } | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showFeedback = (kind: "info" | "error", text: string) => {
+    setActionFeedback({ kind, text });
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setActionFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 3000);
+  };
+
+  const executeContainerCommand = (
+    command: string,
+    shouldRefreshAfter: boolean,
+  ) => {
+    if (!session) return;
+    const sent = runTerminalCommand(session.sessionId, command);
+    if (!sent) {
+      showFeedback("error", t("container.sendFailed"));
+      return;
+    }
+    showFeedback("info", t("container.commandSent", { command }));
+    if (shouldRefreshAfter) {
+      window.setTimeout(() => {
+        refresh();
+      }, 1500);
+    }
+  };
+
+  const handleContainerAction = (
+    container: ContainerMetrics,
+    action: ContainerActionKind,
+  ) => {
+    const command = buildContainerCommand(action, container.id);
+    if (!command) return;
+    if (action === "stop" || action === "restart") {
+      setPendingAction({ container, action, command });
+      return;
+    }
+    executeContainerCommand(command, action === "start");
+  };
 
   if (!session) {
     return (
@@ -189,28 +355,44 @@ export function ContainerStatusWidget({
         <div className="alert-destructive px-3 py-2 text-xs">{error}</div>
       )}
 
+      {isSessionAlive(session.status) && actionFeedback && (
+        <div
+          className={cn(
+            "border-b border-[var(--color-border)] px-3 py-1.5 text-xs",
+            actionFeedback.kind === "error"
+              ? "alert-destructive"
+              : "bg-[var(--color-primary)]/10 text-[var(--color-foreground)]",
+          )}
+        >
+          {actionFeedback.text}
+        </div>
+      )}
+
       {isSessionAlive(session.status) && hasContainers && (
         <div className="min-h-0 flex-1 overflow-auto p-2">
-          <table className="w-full min-w-[520px] table-fixed text-[11px]">
-            <thead className="sticky top-0 bg-[var(--color-card)] text-[var(--color-muted-foreground)]">
+          <table className="w-full min-w-[660px] table-fixed text-[11px]">
+            <thead className="sticky top-0 z-10 bg-[var(--color-card)] text-[var(--color-muted-foreground)]">
               <tr className="border-b border-[var(--color-border)]">
-                <th className="w-[26%] px-2 py-1.5 text-left font-medium">
+                <th className="w-[21%] px-2 py-1.5 text-left font-medium">
                   {t("container.name")}
                 </th>
-                <th className="w-[20%] px-2 py-1.5 text-left font-medium">
+                <th className="w-[17%] px-2 py-1.5 text-left font-medium">
                   {t("container.image")}
                 </th>
-                <th className="w-[9%] px-2 py-1.5 text-right font-medium">
+                <th className="w-[8%] px-2 py-1.5 text-right font-medium">
                   {t("container.cpu")}
                 </th>
-                <th className="w-[15%] px-2 py-1.5 text-right font-medium">
+                <th className="w-[14%] px-2 py-1.5 text-right font-medium">
                   {t("container.network")}
                 </th>
-                <th className="w-[18%] px-2 py-1.5 text-left font-medium">
+                <th className="w-[15%] px-2 py-1.5 text-left font-medium">
                   {t("container.status")}
                 </th>
-                <th className="w-[12%] px-2 py-1.5 text-left font-medium">
+                <th className="w-[10%] px-2 py-1.5 text-left font-medium">
                   {t("container.id")}
+                </th>
+                <th className="w-[15%] px-2 py-1.5 text-right font-medium">
+                  {t("container.actions")}
                 </th>
               </tr>
             </thead>
@@ -220,6 +402,7 @@ export function ContainerStatusWidget({
                   key={container.id}
                   container={container}
                   t={t}
+                  onAction={handleContainerAction}
                 />
               ))}
             </tbody>
@@ -254,6 +437,61 @@ export function ContainerStatusWidget({
               interval: formatPollIntervalLabel(pollIntervalMs, t),
             })}
       </div>
+
+      <Modal
+        open={Boolean(pendingAction)}
+        onOpenChange={(open) => {
+          if (!open) setPendingAction(null);
+        }}
+      >
+        {pendingAction && (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-base font-semibold">
+                {pendingAction.action === "stop"
+                  ? t("container.confirmStopTitle")
+                  : t("container.confirmRestartTitle")}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
+                {pendingAction.action === "stop"
+                  ? t("container.confirmStopMessage", {
+                      name: pendingAction.container.name,
+                    })
+                  : t("container.confirmRestartMessage", {
+                      name: pendingAction.container.name,
+                    })}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-input-bg)] px-3 py-2 font-mono text-xs text-[var(--color-foreground)]">
+              {pendingAction.command}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPendingAction(null)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                variant={
+                  pendingAction.action === "stop" ? "destructive" : "default"
+                }
+                onClick={() => {
+                  const { command } = pendingAction;
+                  setPendingAction(null);
+                  executeContainerCommand(command, true);
+                }}
+              >
+                {pendingAction.action === "stop"
+                  ? t("container.actionStop")
+                  : t("container.actionRestart")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

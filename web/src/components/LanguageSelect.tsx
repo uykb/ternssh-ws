@@ -1,3 +1,4 @@
+import { GlassTabs } from "@/components/ui/glass-tabs";
 import { Label } from "@/components/ui/label";
 import { useI18n, SUPPORTED_LOCALES, type Locale } from "@/i18n";
 
@@ -6,19 +7,18 @@ export function LanguageSelect() {
 
   return (
     <div className="grid gap-2">
-      <Label htmlFor="app-language">{t("header.language")}</Label>
-      <select
-        id="app-language"
-        className="flex h-9 w-full bg-[var(--color-secondary)] px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
+      <Label>{t("header.language")}</Label>
+      <GlassTabs<Locale>
+        fullWidth
+        size="sm"
         value={locale}
-        onChange={(event) => setLocale(event.target.value as Locale)}
-      >
-        {SUPPORTED_LOCALES.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.nativeLabel}
-          </option>
-        ))}
-      </select>
+        onChange={setLocale}
+        aria-label={t("header.language")}
+        options={SUPPORTED_LOCALES.map((item) => ({
+          value: item.id,
+          label: item.nativeLabel,
+        }))}
+      />
     </div>
   );
 }

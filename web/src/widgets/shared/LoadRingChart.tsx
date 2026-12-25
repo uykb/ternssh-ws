@@ -23,7 +23,7 @@ export function LoadRingChart({ label, value, percent }: LoadRingChartProps) {
         : "stroke-[var(--color-primary)]";
 
   return (
-    <div className="flex flex-col items-center gap-1.5 bg-[var(--color-secondary)]/50 p-2">
+    <div className="glass-pill flex flex-col items-center gap-1.5 rounded-2xl p-2.5">
       <div className="relative" style={{ width: SIZE, height: SIZE }}>
         <svg
           aria-hidden

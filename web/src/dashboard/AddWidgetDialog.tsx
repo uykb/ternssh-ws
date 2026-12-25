@@ -4,6 +4,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "@/components/Modal";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
@@ -91,10 +92,10 @@ export function AddWidgetDialog({
                   type="button"
                   disabled={disabled || exists}
                   className={cn(
-                    "flex w-full items-start gap-3 rounded border px-3 py-3 text-left transition-colors",
+                    "flex w-full cursor-pointer items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition-[transform,background-color,border-color,box-shadow] duration-[220ms] ease-[cubic-bezier(0.2,0.8,0.2,1)]",
                     exists
-                      ? "cursor-not-allowed border-[var(--color-border)] opacity-50"
-                      : "border-[var(--color-border)] hover:border-[var(--color-primary)] hover:bg-[var(--color-secondary)]",
+                      ? "cursor-not-allowed border-[var(--glass-border)] opacity-50"
+                      : "glass-pill border-[var(--glass-border)] hover:scale-[1.01] hover:border-[var(--color-primary)]/50 hover:bg-[var(--glass-pill-hover-bg)] active:scale-[0.99]",
                   )}
                   onClick={() => {
                     if (exists || disabled) return;
@@ -104,8 +105,8 @@ export function AddWidgetDialog({
                 >
                   <span
                     className={cn(
-                      "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded bg-[var(--color-secondary)] text-[var(--color-primary)]",
-                      exists && "text-[var(--color-muted-foreground)]",
+                      "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary)]/12 text-[var(--color-primary)]",
+                      exists && "bg-[var(--color-secondary)] text-[var(--color-muted-foreground)]",
                     )}
                   >
                     <Icon className="h-4 w-4" />
@@ -114,9 +115,9 @@ export function AddWidgetDialog({
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t(widgetTitleKey(widget.type))}</span>
                       {exists && (
-                        <span className="rounded bg-[var(--color-secondary)] px-1.5 py-0.5 text-[10px] text-[var(--color-muted-foreground)]">
+                        <Badge className="text-[10px] text-[var(--color-muted-foreground)]">
                           {t("common.added")}
-                        </span>
+                        </Badge>
                       )}
                     </span>
                     <span className="mt-1 block text-xs leading-relaxed text-[var(--color-muted-foreground)]">

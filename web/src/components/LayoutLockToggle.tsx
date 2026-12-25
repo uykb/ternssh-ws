@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { GlassSwitch } from "@/components/ui/glass-switch";
 import { useT } from "@/i18n";
 import {
   LAYOUT_LOCK_CHANGED_EVENT,
@@ -24,22 +25,23 @@ export function LayoutLockToggle() {
   }, []);
 
   return (
-    <label className="flex items-start gap-2 text-sm">
-      <input
-        type="checkbox"
-        className="mt-0.5"
-        checked={locked}
-        onChange={(event) => {
-          writeLayoutLocked(event.target.checked);
-          setLocked(event.target.checked);
-        }}
-      />
-      <span>
+    <div className="flex items-start justify-between gap-3 text-sm">
+      <label htmlFor="settings-layout-lock" className="cursor-pointer">
         <span className="font-medium">{t("settings.layoutLock")}</span>
         <span className="mt-1 block text-[11px] text-[var(--color-muted-foreground)]">
           {t("settings.layoutLockHint")}
         </span>
-      </span>
-    </label>
+      </label>
+      <GlassSwitch
+        id="settings-layout-lock"
+        size="sm"
+        checked={locked}
+        aria-label={t("settings.layoutLock")}
+        onChange={(next) => {
+          writeLayoutLocked(next);
+          setLocked(next);
+        }}
+      />
+    </div>
   );
 }

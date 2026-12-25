@@ -1,5 +1,8 @@
 import type { SessionStatusResponse } from "./server-status";
 import type { AiSettings } from "./ai-settings";
+import type { NetworkMode } from "./network-profiles";
+
+export type { NetworkMode } from "./network-profiles";
 
 export interface User {
   id: string;
@@ -19,6 +22,10 @@ export interface Server {
   auth_type: "password" | "private_key";
   group_id: string | null;
   sort_order: number;
+  network_mode?: NetworkMode;
+  network_profile_id?: string | null;
+  jump_server_id?: string | null;
+  tailscale_ssh?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -72,6 +79,11 @@ export interface Dashboard {
 export interface MeResponse {
   user: User;
   authMode: "access" | "basic" | "onboarding";
+  principal?: {
+    actorUserId: string;
+    email: string | null;
+    displayName: string | null;
+  };
 }
 
 export interface CreateServerInput {
@@ -80,8 +92,14 @@ export interface CreateServerInput {
   port: number;
   username: string;
   auth_type: "password" | "private_key";
-  credential: string;
+  credential?: string;
+  saved_password_id?: string;
+  saved_private_key_id?: string;
   group_id?: string | null;
+  network_mode?: NetworkMode;
+  network_profile_id?: string | null;
+  jump_server_id?: string | null;
+  tailscale_ssh?: boolean;
 }
 
 export interface CopyServerInput {
@@ -91,7 +109,13 @@ export interface CopyServerInput {
   username: string;
   auth_type: "password" | "private_key";
   credential?: string;
+  saved_password_id?: string;
+  saved_private_key_id?: string;
   group_id?: string | null;
+  network_mode?: NetworkMode;
+  network_profile_id?: string | null;
+  jump_server_id?: string | null;
+  tailscale_ssh?: boolean;
 }
 
 export interface UpdateServerInput {
@@ -102,13 +126,19 @@ export interface UpdateServerInput {
   auth_type?: "password" | "private_key";
   credential?: string;
   passphrase?: string;
+  saved_password_id?: string;
+  saved_private_key_id?: string;
   group_id?: string | null;
+  network_mode?: NetworkMode;
+  network_profile_id?: string | null;
+  jump_server_id?: string | null;
+  tailscale_ssh?: boolean;
 }
 
 export interface SavedPasswordRecord {
   id: string;
   name: string;
-  value: string;
+  maskedPreview: string;
   created_at: string;
   updated_at: string;
 }
@@ -116,9 +146,18 @@ export interface SavedPasswordRecord {
 export interface SavedPrivateKeyRecord {
   id: string;
   name: string;
-  value: string;
+  maskedPreview: string;
+  encrypted: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface ServerHostKeyRecord {
+  id: string;
+  keyType: string;
+  fingerprint: string;
+  trustSource: string;
+  updatedAt: string;
 }
 
 export interface UpdateAuthCredentialsInput {
@@ -211,6 +250,12 @@ export const api = {
     }),
   deleteServer: (id: string) =>
     request<{ ok: boolean }>(`/api/v1/servers/${id}`, { method: "DELETE" }),
+  getServerHostKeys: (id: string) =>
+    request<{ hostKeys: ServerHostKeyRecord[] }>(`/api/v1/servers/${id}/host-key`),
+  resetServerHostKeys: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/servers/${id}/host-key`, {
+      method: "DELETE",
+    }),
   listSavedPasswords: () =>
     request<{ passwords: SavedPasswordRecord[] }>("/api/v1/saved-passwords"),
   savePassword: (input: { name: string; value: string }) =>
@@ -223,9 +268,15 @@ export const api = {
       method: "DELETE",
     }),
   listSavedPrivateKeys: () =>
-    request<{ keys: SavedPrivateKeyRecord[] }>("/api/v1/saved-private-keys"),
+    request<{
+      privateKeys?: SavedPrivateKeyRecord[];
+      keys?: SavedPrivateKeyRecord[];
+    }>("/api/v1/saved-private-keys"),
   savePrivateKey: (input: { name: string; value: string }) =>
-    request<{ key: SavedPrivateKeyRecord }>("/api/v1/saved-private-keys", {
+    request<{
+      privateKey?: SavedPrivateKeyRecord;
+      key?: SavedPrivateKeyRecord;
+    }>("/api/v1/saved-private-keys", {
       method: "POST",
       body: JSON.stringify(input),
     }),

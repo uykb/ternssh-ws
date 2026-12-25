@@ -90,11 +90,11 @@ export function OnboardingPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
-      <Card className="w-full max-w-lg border border-[var(--color-border)]">
+    <div className="flex min-h-dvh items-center justify-center p-4 sm:p-6">
+      <Card className="w-full max-w-lg rounded-[29px]">
         <CardHeader className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <p className="text-xs text-[var(--color-muted-foreground)]">
+            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">
               {t("onboarding.stepOf", {
                 current: step + 1,
                 total: TOTAL_STEPS,
@@ -105,9 +105,9 @@ export function OnboardingPage() {
                 <span
                   key={index}
                   className={cn(
-                    "h-1.5 rounded-full transition-all",
+                    "h-1.5 rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
                     index === step
-                      ? "w-5 bg-[var(--color-primary)]"
+                      ? "w-6 bg-[var(--color-primary)]"
                       : "w-1.5 bg-[var(--color-border)]",
                   )}
                 />
@@ -116,7 +116,7 @@ export function OnboardingPage() {
           </div>
 
           <div className="flex items-start gap-4">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center bg-[var(--color-secondary)] text-[var(--color-primary)]">
+            <div className="glass-pill flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-[var(--color-primary)]">
               <StepIcon className="h-5 w-5" />
             </div>
             <div className="min-w-0 space-y-1">

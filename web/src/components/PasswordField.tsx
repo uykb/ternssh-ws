@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { KeyRound, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GlassSelect } from "@/components/ui/glass-select";
+import { GlassSwitch } from "@/components/ui/glass-switch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
@@ -14,6 +16,8 @@ interface PasswordFieldProps {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  selectedPasswordId?: string;
+  onSelectedPasswordIdChange?: (id: string) => void;
   savePassword: boolean;
   onSavePasswordChange: (save: boolean) => void;
   passwordName: string;
@@ -26,6 +30,8 @@ export function PasswordField({
   id,
   value,
   onChange,
+  selectedPasswordId: controlledSelectedId,
+  onSelectedPasswordIdChange,
   savePassword,
   onSavePasswordChange,
   passwordName,
@@ -35,8 +41,20 @@ export function PasswordField({
 }: PasswordFieldProps) {
   const t = useT();
   const [savedPasswords, setSavedPasswords] = useState<SavedPassword[]>([]);
-  const [selectedPasswordId, setSelectedPasswordId] = useState("");
+  const [internalSelectedId, setInternalSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
+
+  const selectedPasswordId =
+    controlledSelectedId !== undefined
+      ? controlledSelectedId
+      : internalSelectedId;
+
+  const setSelectedPasswordId = (nextId: string) => {
+    if (controlledSelectedId === undefined) {
+      setInternalSelectedId(nextId);
+    }
+    onSelectedPasswordIdChange?.(nextId);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -56,12 +74,16 @@ export function PasswordField({
     };
   }, []);
 
+  const selectedSaved = savedPasswords.find(
+    (item) => item.id === selectedPasswordId,
+  );
+
   const handleSelectSavedPassword = (passwordId: string) => {
     setSelectedPasswordId(passwordId);
     if (!passwordId) return;
     const saved = savedPasswords.find((item) => item.id === passwordId);
     if (!saved) return;
-    onChange(saved.content);
+    onChange("");
     onPasswordNameChange(saved.name);
     onSavePasswordChange(false);
   };
@@ -85,19 +107,21 @@ export function PasswordField({
         <div className="grid gap-2">
           <Label htmlFor={`${id}-saved`}>{t("savedPassword.savedPasswords")}</Label>
           <div className="flex gap-2">
-            <select
+            <GlassSelect
               id={`${id}-saved`}
-              className="flex h-9 min-w-0 flex-1 bg-[var(--color-secondary)] px-3 text-sm"
+              className="min-w-0 flex-1"
               value={selectedPasswordId}
               onChange={(event) => handleSelectSavedPassword(event.target.value)}
             >
               <option value="">{t("savedPassword.selectSavedPassword")}</option>
               {savedPasswords.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
+                  {item.maskedPreview
+                    ? `${item.name} (${item.maskedPreview})`
+                    : item.name}
                 </option>
               ))}
-            </select>
+            </GlassSelect>
             {selectedPasswordId && (
               <Button
                 type="button"
@@ -113,34 +137,69 @@ export function PasswordField({
         </div>
       )}
 
+      {selectedSaved && (
+        <div className="glass-pill flex items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+            <span className="truncate font-medium text-[var(--color-foreground)]">
+              {t("savedPassword.usingSaved", {
+                name: selectedSaved.name,
+                preview: selectedSaved.maskedPreview,
+              })}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="h-6 w-6 shrink-0"
+            aria-label={t("common.close")}
+            onClick={() => setSelectedPasswordId("")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
       <Input
         id={id}
         type="password"
         value={value}
-        placeholder={placeholder}
-        required={required}
+        placeholder={
+          selectedSaved
+            ? t("savedPassword.manualOverridePlaceholder")
+            : placeholder
+        }
+        required={required && !selectedPasswordId}
         onChange={(event) => {
           onChange(event.target.value);
-          setSelectedPasswordId("");
+          if (selectedPasswordId) {
+            setSelectedPasswordId("");
+          }
         }}
       />
 
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={savePassword}
-          onChange={(event) => onSavePasswordChange(event.target.checked)}
-        />
-        {t("savedPassword.saveForLater")}
-      </label>
+      {!selectedPasswordId && (
+        <>
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-[13px]">{t("savedPassword.saveForLater")}</span>
+            <GlassSwitch
+              size="sm"
+              checked={savePassword}
+              aria-label={t("savedPassword.saveForLater")}
+              onChange={onSavePasswordChange}
+            />
+          </div>
 
-      {savePassword && (
-        <Input
-          id={`${id}-name`}
-          value={passwordName}
-          onChange={(event) => onPasswordNameChange(event.target.value)}
-          placeholder={t("savedPassword.namePlaceholder")}
-        />
+          {savePassword && (
+            <Input
+              id={`${id}-name`}
+              value={passwordName}
+              onChange={(event) => onPasswordNameChange(event.target.value)}
+              placeholder={t("savedPassword.namePlaceholder")}
+            />
+          )}
+        </>
       )}
     </div>
   );

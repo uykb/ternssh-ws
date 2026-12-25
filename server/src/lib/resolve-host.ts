@@ -88,7 +88,22 @@ async function queryDoh(name: string, type: "A" | "AAAA"): Promise<string | null
   return record?.data ?? null;
 }
 
-export async function resolveHostAddress(host: string): Promise<string> {
+export interface ResolveHostOptions {
+  useSystemDns?: boolean;
+  env?: Env;
+}
+
+export function shouldUseSystemDns(options?: ResolveHostOptions): boolean {
+  if (options?.useSystemDns === true) return true;
+  if (options?.useSystemDns === false) return false;
+  const envMap = options?.env as unknown as Record<string, unknown> | undefined;
+  return envMap?.USE_SYSTEM_DNS === "true";
+}
+
+export async function resolveHostAddress(
+  host: string,
+  options?: ResolveHostOptions,
+): Promise<string> {
   const normalized = stripBrackets(host);
   if (!normalized) {
     throw new Error("主机名为空");
@@ -102,6 +117,10 @@ export async function resolveHostAddress(host: string): Promise<string> {
     throw new Error("无效的主机名");
   }
 
+  if (shouldUseSystemDns(options)) {
+    return normalized;
+  }
+
   const ipv4 = await queryDoh(normalized, "A");
   if (ipv4) return ipv4;
 
@@ -111,9 +130,13 @@ export async function resolveHostAddress(host: string): Promise<string> {
   throw new Error(`无法解析域名: ${normalized}`);
 }
 
-export async function connectToHost(host: string, port: number) {
+export async function connectToHost(
+  host: string,
+  port: number,
+  options?: ResolveHostOptions,
+) {
   const { connect } = await import("cloudflare:sockets");
-  const address = await resolveHostAddress(host);
+  const address = await resolveHostAddress(host, options);
   const socket = connect({
     hostname: formatConnectHostname(address),
     port,

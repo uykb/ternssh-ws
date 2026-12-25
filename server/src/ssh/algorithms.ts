@@ -1,9 +1,23 @@
 export const KEX_ALGORITHM_CURVE25519_SHA256 = 'curve25519-sha256';
 export const KEX_ALGORITHM_ECDH_NISTP256 = 'ecdh-sha2-nistp256';
+export const KEX_STRICT_CLIENT_EXTENSION = 'kex-strict-c-v00@openssh.com';
+export const KEX_STRICT_SERVER_EXTENSION = 'kex-strict-s-v00@openssh.com';
 
 export const SUPPORTED_KEX_ALGORITHMS = [
   KEX_ALGORITHM_CURVE25519_SHA256,
   KEX_ALGORITHM_ECDH_NISTP256,
+];
+
+export const CLIENT_KEX_ALGORITHMS = [
+  ...SUPPORTED_KEX_ALGORITHMS,
+  KEX_STRICT_CLIENT_EXTENSION,
+];
+
+export const SUPPORTED_HOST_KEY_ALGORITHMS = [
+  'ssh-ed25519',
+  'ecdsa-sha2-nistp256',
+  'rsa-sha2-512',
+  'rsa-sha2-256',
 ];
 
 export const SUPPORTED_ENCRYPTION_ALGORITHMS = [
@@ -17,7 +31,6 @@ export const SUPPORTED_ENCRYPTION_ALGORITHMS = [
 export const SUPPORTED_MAC_ALGORITHMS = [
   'hmac-sha2-256',
   'hmac-sha2-512',
-  'hmac-sha1',
 ];
 
 export interface CipherSpec {
@@ -43,7 +56,6 @@ const CIPHER_SPECS: Record<string, CipherSpec> = {
 
 const MAC_SPECS: Record<string, MacSpec> = {
   none: { length: 0, keyLength: 32 },
-  'hmac-sha1': { length: 20, keyLength: 20 },
   'hmac-sha2-256': { length: 32, keyLength: 32 },
   'hmac-sha2-512': { length: 64, keyLength: 64 },
 };

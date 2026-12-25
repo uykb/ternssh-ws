@@ -3,31 +3,42 @@ import { api, type SavedPrivateKeyRecord } from "@/lib/api";
 export interface SavedPrivateKey {
   id: string;
   name: string;
-  content: string;
+  maskedPreview: string;
+  encrypted: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 function fromRecord(record: SavedPrivateKeyRecord): SavedPrivateKey {
   return {
     id: record.id,
     name: record.name,
-    content: record.value,
+    maskedPreview: record.maskedPreview ?? "••••••",
+    encrypted: Boolean(record.encrypted),
+    createdAt: record.created_at,
+    updatedAt: record.updated_at,
   };
 }
 
 export async function listSavedPrivateKeys(): Promise<SavedPrivateKey[]> {
-  const { keys } = await api.listSavedPrivateKeys();
-  return keys.map(fromRecord);
+  const data = await api.listSavedPrivateKeys();
+  const list = data.privateKeys ?? data.keys ?? [];
+  return list.map(fromRecord);
 }
 
 export async function savePrivateKey(
   name: string,
   content: string,
 ): Promise<SavedPrivateKey> {
-  const { key } = await api.savePrivateKey({
+  const data = await api.savePrivateKey({
     name,
     value: content,
   });
-  return fromRecord(key);
+  const record = data.privateKey ?? data.key;
+  if (!record) {
+    throw new Error("Failed to save private key");
+  }
+  return fromRecord(record);
 }
 
 export async function deleteSavedPrivateKey(id: string): Promise<void> {

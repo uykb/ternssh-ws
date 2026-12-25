@@ -3,9 +3,21 @@ import type { ServerRecord } from "../types";
 import type { SSHConnectionConfig } from "../ssh/types";
 
 export function buildSSHConnectionConfig(
-  serverRecord: ServerRecord,
+  serverRecord: ServerRecord & { tailscale_ssh?: number | boolean },
   credential: string,
 ): SSHConnectionConfig {
+  if (Boolean(serverRecord.tailscale_ssh)) {
+    return {
+      host: serverRecord.host,
+      port: serverRecord.port,
+      username: serverRecord.username,
+      password: "",
+      authMethod: "none",
+      cols: 120,
+      rows: 40,
+    };
+  }
+
   if (serverRecord.auth_type === "password") {
     return {
       host: serverRecord.host,

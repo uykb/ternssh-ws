@@ -9,16 +9,21 @@ import {
 } from "react";
 import {
   applyBackgroundImage,
+  applyGlassPreset,
   applyGridMargin,
   applyWidgetOpacity,
   BACKGROUND_STORAGE_KEY,
   getStoredBackgroundImage,
+  getStoredGlassPreset,
   getStoredGridMargin,
   getStoredWidgetOpacity,
+  GLASS_PRESET_DEFAULT,
+  GLASS_PRESET_STORAGE_KEY,
   GRID_MARGIN_DEFAULT,
   GRID_MARGIN_STORAGE_KEY,
   WIDGET_OPACITY_DEFAULT,
   WIDGET_OPACITY_STORAGE_KEY,
+  type GlassPreset,
 } from "./personalization";
 import {
   applyTheme,
@@ -39,6 +44,8 @@ interface PersonalizationContextValue {
   setWidgetOpacity: (opacity: number) => void;
   gridMargin: number;
   setGridMargin: (margin: number) => void;
+  glassPreset: GlassPreset;
+  setGlassPreset: (preset: GlassPreset) => void;
   resetPersonalization: () => void;
 }
 
@@ -60,6 +67,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [gridMargin, setGridMarginState] = useState<number>(() =>
     getStoredGridMargin(),
   );
+  const [glassPreset, setGlassPresetState] = useState<GlassPreset>(() =>
+    getStoredGlassPreset(),
+  );
 
   useEffect(() => {
     applyBackgroundImage(backgroundImage);
@@ -72,6 +82,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     applyGridMargin(gridMargin);
   }, [gridMargin]);
+
+  useEffect(() => {
+    applyGlassPreset(glassPreset);
+  }, [glassPreset]);
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);
@@ -101,6 +115,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(GRID_MARGIN_STORAGE_KEY, String(clamped));
   }, []);
 
+  const setGlassPreset = useCallback((preset: GlassPreset) => {
+    const applied = applyGlassPreset(preset);
+    setGlassPresetState(applied);
+    localStorage.setItem(GLASS_PRESET_STORAGE_KEY, applied);
+  }, []);
+
   const resetPersonalization = useCallback(() => {
     const defaultMode = DEFAULT_THEME_MODE;
     setModeState(defaultMode);
@@ -119,6 +139,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const margin = applyGridMargin(GRID_MARGIN_DEFAULT);
     setGridMarginState(margin);
     localStorage.setItem(GRID_MARGIN_STORAGE_KEY, String(margin));
+
+    const preset = applyGlassPreset(GLASS_PRESET_DEFAULT);
+    setGlassPresetState(preset);
+    localStorage.setItem(GLASS_PRESET_STORAGE_KEY, preset);
   }, []);
 
   useEffect(() => {
@@ -144,6 +168,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setWidgetOpacity,
       gridMargin,
       setGridMargin,
+      glassPreset,
+      setGlassPreset,
       resetPersonalization,
     }),
     [
@@ -156,6 +182,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setWidgetOpacity,
       gridMargin,
       setGridMargin,
+      glassPreset,
+      setGlassPreset,
       resetPersonalization,
     ],
   );

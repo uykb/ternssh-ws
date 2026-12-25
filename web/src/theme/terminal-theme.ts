@@ -48,12 +48,12 @@ export const DEFAULT_CUSTOM_TERMINAL_COLORS: Record<
   CustomTerminalThemeColors
 > = {
   light: {
-    foreground: "#171717",
-    cursor: "#0f766e",
+    foreground: "#141416",
+    cursor: "#0088ff",
   },
   dark: {
-    foreground: "#fafafa",
-    cursor: "#72d4a8",
+    foreground: "#f1f1f3",
+    cursor: "#8bbfff",
   },
 };
 

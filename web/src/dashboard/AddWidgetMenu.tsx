@@ -28,11 +28,14 @@ export function AddWidgetMenu({
       <Button
         size="sm"
         variant="secondary"
+        title={t("header.addWidget")}
+        aria-label={t("header.addWidget")}
         disabled={disabled || availableCount === 0}
         onClick={() => setOpen(true)}
+        className="px-2.5 sm:px-3.5"
       >
-        <LayoutGrid className="mr-1 h-3.5 w-3.5" />
-        {t("header.addWidget")}
+        <LayoutGrid className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">{t("header.addWidget")}</span>
       </Button>
 
       <AddWidgetDialog

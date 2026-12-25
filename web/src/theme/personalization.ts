@@ -1,14 +1,47 @@
 export const BACKGROUND_STORAGE_KEY = "ternssh-background";
 export const WIDGET_OPACITY_STORAGE_KEY = "ternssh-widget-opacity";
 export const GRID_MARGIN_STORAGE_KEY = "ternssh-grid-margin";
+export const GLASS_PRESET_STORAGE_KEY = "ternssh-glass-preset";
+
+export type GlassPreset = "frosted" | "clear" | "crystal" | "droplet";
+
+export const GLASS_PRESET_DEFAULT: GlassPreset = "frosted";
+
+export const GLASS_PRESET_OPTIONS: ReadonlyArray<{
+  id: GlassPreset;
+  labelKey: string;
+}> = [
+  { id: "frosted", labelKey: "header.glassFrosted" },
+  { id: "clear", labelKey: "header.glassClear" },
+  { id: "crystal", labelKey: "header.glassCrystal" },
+  { id: "droplet", labelKey: "header.glassDroplet" },
+];
 
 export const BACKGROUND_MAX_BYTES = 2 * 1024 * 1024;
 export const WIDGET_OPACITY_MIN = 30;
 export const WIDGET_OPACITY_MAX = 100;
-export const WIDGET_OPACITY_DEFAULT = 100;
+export const WIDGET_OPACITY_DEFAULT = 82;
 export const GRID_MARGIN_MIN = 0;
 export const GRID_MARGIN_MAX = 32;
 export const GRID_MARGIN_DEFAULT = 12;
+
+export function getStoredGlassPreset(): GlassPreset {
+  const stored = localStorage.getItem(GLASS_PRESET_STORAGE_KEY);
+  if (
+    stored === "frosted" ||
+    stored === "clear" ||
+    stored === "crystal" ||
+    stored === "droplet"
+  ) {
+    return stored;
+  }
+  return GLASS_PRESET_DEFAULT;
+}
+
+export function applyGlassPreset(preset: GlassPreset): GlassPreset {
+  document.documentElement.dataset.glassPreset = preset;
+  return preset;
+}
 
 export function getStoredBackgroundImage(): string | null {
   const stored = localStorage.getItem(BACKGROUND_STORAGE_KEY);

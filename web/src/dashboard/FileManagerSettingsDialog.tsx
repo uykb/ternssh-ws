@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
 import { Button } from "@/components/ui/button";
+import { GlassSwitch } from "@/components/ui/glass-switch";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
 import {
@@ -54,19 +55,7 @@ export function FileManagerSettingsDialog({
       </div>
 
       <form className="space-y-4" onSubmit={handleSubmit}>
-        <label className="flex items-start gap-3">
-          <input
-            checked={config.followTerminalCwd}
-            className="mt-1 h-4 w-4 accent-[var(--color-primary)]"
-            id="file-manager-follow-terminal"
-            type="checkbox"
-            onChange={(event) =>
-              setConfig((current) => ({
-                ...current,
-                followTerminalCwd: event.target.checked,
-              }))
-            }
-          />
+        <div className="flex items-start justify-between gap-3">
           <div className="grid gap-1">
             <Label htmlFor="file-manager-follow-terminal">
               {t("fileManager.followTerminalCwd")}
@@ -75,7 +64,19 @@ export function FileManagerSettingsDialog({
               {t("fileManager.followTerminalCwdHint")}
             </p>
           </div>
-        </label>
+          <GlassSwitch
+            id="file-manager-follow-terminal"
+            size="sm"
+            checked={config.followTerminalCwd}
+            aria-label={t("fileManager.followTerminalCwd")}
+            onChange={(followTerminalCwd) =>
+              setConfig((current) => ({
+                ...current,
+                followTerminalCwd,
+              }))
+            }
+          />
+        </div>
 
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={handleClose}>

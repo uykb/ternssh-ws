@@ -1,10 +1,20 @@
 import { SSH_MSG_KEXINIT, KEXInitMessage } from './types';
 import {
+  CLIENT_KEX_ALGORITHMS,
+  KEX_STRICT_CLIENT_EXTENSION,
+  KEX_STRICT_SERVER_EXTENSION,
   SUPPORTED_ENCRYPTION_ALGORITHMS,
-  SUPPORTED_KEX_ALGORITHMS,
-  SUPPORTED_MAC_ALGORITHMS
+  SUPPORTED_HOST_KEY_ALGORITHMS,
+  SUPPORTED_MAC_ALGORITHMS,
 } from './algorithms';
 import { concat } from './utils';
+
+const PSEUDO_ALGORITHMS = new Set<string>([
+  KEX_STRICT_CLIENT_EXTENSION,
+  KEX_STRICT_SERVER_EXTENSION,
+  'ext-info-c',
+  'ext-info-s',
+]);
 
 export class KEXInitBuilder {
   static build(): Uint8Array {
@@ -17,8 +27,8 @@ export class KEXInitBuilder {
     parts.push(cookie);
 
     const algorithmLists = [
-      SUPPORTED_KEX_ALGORITHMS.join(','),
-      'ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256,ssh-rsa',
+      CLIENT_KEX_ALGORITHMS.join(','),
+      SUPPORTED_HOST_KEY_ALGORITHMS.join(','),
       SUPPORTED_ENCRYPTION_ALGORITHMS.join(','),
       SUPPORTED_ENCRYPTION_ALGORITHMS.join(','),
       SUPPORTED_MAC_ALGORITHMS.join(','),
@@ -62,19 +72,20 @@ export function parseKEXInit(data: Uint8Array): KEXInitMessage {
   }
 
   return {
-    kexAlgorithms: lists[0].split(','),
-    hostKeyAlgorithms: lists[1].split(','),
-    encryptionC2S: lists[2].split(','),
-    encryptionS2C: lists[3].split(','),
-    macC2S: lists[4].split(','),
-    macS2C: lists[5].split(','),
-    compressionC2S: lists[6].split(','),
-    compressionS2C: lists[7].split(','),
+    kexAlgorithms: lists[0].split(',').filter(Boolean),
+    hostKeyAlgorithms: lists[1].split(',').filter(Boolean),
+    encryptionC2S: lists[2].split(',').filter(Boolean),
+    encryptionS2C: lists[3].split(',').filter(Boolean),
+    macC2S: lists[4].split(',').filter(Boolean),
+    macS2C: lists[5].split(',').filter(Boolean),
+    compressionC2S: lists[6].split(',').filter(Boolean),
+    compressionS2C: lists[7].split(',').filter(Boolean),
   };
 }
 
 export function negotiate(clientList: string[], serverList: string[], category: string = 'algorithm'): string {
   for (const algo of clientList) {
+    if (PSEUDO_ALGORITHMS.has(algo)) continue;
     if (serverList.includes(algo)) return algo;
   }
   throw new Error(`No common ${category}: client=[${clientList.join(',')}] server=[${serverList.join(',')}]`);

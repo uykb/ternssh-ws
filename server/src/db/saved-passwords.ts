@@ -1,3 +1,10 @@
+import {
+  computeDedupHmac,
+  decryptSecret,
+  encryptSecret,
+  isEncryptedEnvelope,
+  maskSecretPreview,
+} from "../lib/crypto-envelope";
 import { newId } from "../lib/id";
 
 export interface SavedPasswordRecord {
@@ -5,6 +12,7 @@ export interface SavedPasswordRecord {
   user_id: string;
   name: string;
   value: string;
+  value_hmac?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -12,16 +20,46 @@ export interface SavedPasswordRecord {
 export interface SavedPasswordPublic {
   id: string;
   name: string;
-  value: string;
+  maskedPreview: string;
   created_at: string;
   updated_at: string;
 }
 
-function toPublic(record: SavedPasswordRecord): SavedPasswordPublic {
+async function resolvePlaintext(
+  record: SavedPasswordRecord,
+  env?: Env,
+): Promise<string> {
+  if (env) {
+    return decryptSecret(env, record.value, {
+      table: "saved_passwords",
+      userId: record.user_id,
+      recordId: record.id,
+    });
+  }
+  return record.value;
+}
+
+async function toPublic(
+  record: SavedPasswordRecord,
+  env?: Env,
+  knownPlaintext?: string,
+): Promise<SavedPasswordPublic> {
+  let preview = "••••";
+  if (knownPlaintext !== undefined) {
+    preview = maskSecretPreview(knownPlaintext);
+  } else if (env || !isEncryptedEnvelope(record.value)) {
+    try {
+      const plain = await resolvePlaintext(record, env);
+      preview = maskSecretPreview(plain);
+    } catch {
+      preview = "••••";
+    }
+  }
+
   return {
     id: record.id,
     name: record.name,
-    value: record.value,
+    maskedPreview: preview,
     created_at: record.created_at,
     updated_at: record.updated_at,
   };
@@ -30,6 +68,7 @@ function toPublic(record: SavedPasswordRecord): SavedPasswordPublic {
 export async function listSavedPasswords(
   db: D1Database,
   userId: string,
+  env?: Env,
 ): Promise<SavedPasswordPublic[]> {
   const { results } = await db
     .prepare(
@@ -41,34 +80,78 @@ export async function listSavedPasswords(
     .bind(userId)
     .all<SavedPasswordRecord>();
 
-  return (results ?? []).map(toPublic);
+  const rows = results ?? [];
+  return Promise.all(rows.map((row) => toPublic(row, env)));
+}
+
+export async function getSavedPasswordValue(
+  db: D1Database,
+  userId: string,
+  passwordId: string,
+  env?: Env,
+): Promise<string | null> {
+  const row = await db
+    .prepare(
+      `SELECT id, user_id, name, value, created_at, updated_at
+       FROM saved_passwords
+       WHERE id = ? AND user_id = ?`,
+    )
+    .bind(passwordId, userId)
+    .first<SavedPasswordRecord>();
+
+  if (!row) return null;
+  return resolvePlaintext(row, env);
 }
 
 export async function upsertSavedPassword(
   db: D1Database,
   userId: string,
   input: { name: string; value: string },
+  env?: Env,
 ): Promise<SavedPasswordPublic> {
   const name = input.name.trim() || "Password";
   const value = input.value;
+  const valueHmac = env ? await computeDedupHmac(env, userId, value) : null;
 
-  const existing = await db
-    .prepare(
-      `SELECT id, user_id, name, value, created_at, updated_at
-       FROM saved_passwords
-       WHERE user_id = ? AND value = ?`,
-    )
-    .bind(userId, value)
-    .first<SavedPasswordRecord>();
+  let existing: SavedPasswordRecord | null = null;
+  if (valueHmac) {
+    existing = await db
+      .prepare(
+        `SELECT id, user_id, name, value, created_at, updated_at
+         FROM saved_passwords
+         WHERE user_id = ? AND value_hmac = ?`,
+      )
+      .bind(userId, valueHmac)
+      .first<SavedPasswordRecord>();
+  }
+
+  if (!existing) {
+    existing = await db
+      .prepare(
+        `SELECT id, user_id, name, value, created_at, updated_at
+         FROM saved_passwords
+         WHERE user_id = ? AND value_hmac IS NULL AND value = ?`,
+      )
+      .bind(userId, value)
+      .first<SavedPasswordRecord>();
+  }
 
   if (existing) {
+    const storedValue = env
+      ? await encryptSecret(env, value, {
+          table: "saved_passwords",
+          userId,
+          recordId: existing.id,
+        })
+      : value;
+
     await db
       .prepare(
         `UPDATE saved_passwords
-         SET name = ?, updated_at = datetime('now')
+         SET name = ?, value = ?, value_hmac = ?, updated_at = datetime('now')
          WHERE id = ? AND user_id = ?`,
       )
-      .bind(name, existing.id, userId)
+      .bind(name, storedValue, valueHmac, existing.id, userId)
       .run();
 
     const updated = await db
@@ -80,16 +163,24 @@ export async function upsertSavedPassword(
       .first<SavedPasswordRecord>();
 
     if (!updated) throw new Error("failed to update saved password");
-    return toPublic(updated);
+    return toPublic(updated, env, value);
   }
 
   const id = newId();
+  const storedValue = env
+    ? await encryptSecret(env, value, {
+        table: "saved_passwords",
+        userId,
+        recordId: id,
+      })
+    : value;
+
   await db
     .prepare(
-      `INSERT INTO saved_passwords (id, user_id, name, value)
-       VALUES (?, ?, ?, ?)`,
+      `INSERT INTO saved_passwords (id, user_id, name, value, value_hmac)
+       VALUES (?, ?, ?, ?, ?)`,
     )
-    .bind(id, userId, name, value)
+    .bind(id, userId, name, storedValue, valueHmac)
     .run();
 
   const created = await db
@@ -101,7 +192,7 @@ export async function upsertSavedPassword(
     .first<SavedPasswordRecord>();
 
   if (!created) throw new Error("failed to create saved password");
-  return toPublic(created);
+  return toPublic(created, env, value);
 }
 
 export async function deleteSavedPassword(

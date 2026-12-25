@@ -12,9 +12,19 @@ import {
   recordBasicAuthFailure,
 } from "../db/basic-auth-lockout";
 import { ensureDefaultUser } from "../db/users";
-import type { User } from "../types";
+import type { AuthPrincipal, User } from "../types";
 
 export type AuthMode = "access" | "basic" | "onboarding";
+
+export interface VerifiedAccessJwtClaims {
+  kind: "human" | "service_token";
+  sub: string | null;
+  email: string | null;
+  displayName: string | null;
+  commonName: string | null;
+}
+
+const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 function isAccessConfigured(env: Env): boolean {
   return Boolean(env.ACCESS_TEAM_DOMAIN?.trim() && env.ACCESS_AUD?.trim());
@@ -61,7 +71,7 @@ async function verifyBasicAuth(
     throw new IdentityError("Basic authentication not configured", 500);
   }
 
-  const clientKey = getBasicAuthClientKey(request);
+  const clientKey = getBasicAuthClientKey(request, env);
   const lockout = await getBasicAuthLockoutState(env.DB, clientKey);
   if (lockout.locked) {
     throw basicAuthLockoutError(lockout.retryAfterSeconds);
@@ -108,7 +118,10 @@ async function verifyBasicAuth(
   await clearBasicAuthLockout(env.DB, clientKey);
 }
 
-async function verifyAccessJwt(token: string, env: Env): Promise<void> {
+export async function verifyAccessJwt(
+  token: string,
+  env: Env,
+): Promise<VerifiedAccessJwtClaims> {
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
     throw new IdentityError(
       "ACCESS_TEAM_DOMAIN and ACCESS_AUD must be configured",
@@ -119,15 +132,60 @@ async function verifyAccessJwt(token: string, env: Env): Promise<void> {
   const teamDomain = normalizeTeamDomain(env.ACCESS_TEAM_DOMAIN);
   const audience = normalizeAud(env.ACCESS_AUD);
   const issuer = `https://${teamDomain}`;
-  const jwks = createRemoteJWKSet(
-    new URL(`${issuer}/cdn-cgi/access/certs`),
-  );
+  const jwksUrl = `${issuer}/cdn-cgi/access/certs`;
+  let jwks = jwksCache.get(jwksUrl);
+  if (!jwks) {
+    jwks = createRemoteJWKSet(new URL(jwksUrl));
+    jwksCache.set(jwksUrl, jwks);
+  }
 
   try {
-    await jwtVerify(token, jwks, {
+    const { payload } = await jwtVerify(token, jwks, {
       issuer,
       audience,
     });
+
+    const sub =
+      typeof payload.sub === "string" && payload.sub.trim()
+        ? payload.sub.trim()
+        : null;
+    const email =
+      typeof payload.email === "string" && payload.email.trim()
+        ? payload.email.trim().toLowerCase()
+        : null;
+    const commonName =
+      typeof payload.common_name === "string" && payload.common_name.trim()
+        ? payload.common_name.trim()
+        : null;
+    const displayName =
+      typeof payload.name === "string" && payload.name.trim()
+        ? payload.name.trim()
+        : null;
+
+    if (email) {
+      return {
+        kind: "human",
+        sub,
+        email,
+        displayName,
+        commonName,
+      };
+    }
+
+    if (commonName) {
+      return {
+        kind: "service_token",
+        sub,
+        email: null,
+        displayName: commonName,
+        commonName,
+      };
+    }
+
+    throw new IdentityError(
+      "Access JWT is missing required identity claims",
+      401,
+    );
   } catch (error) {
     if (error instanceof IdentityError) {
       throw error;
@@ -142,7 +200,7 @@ async function verifyAccessJwt(token: string, env: Env): Promise<void> {
 export async function authenticateRequest(
   request: Request,
   env: Env,
-): Promise<void> {
+): Promise<AuthPrincipal> {
   const mode = await getAuthMode(env);
 
   if (mode === "onboarding") {
@@ -151,19 +209,50 @@ export async function authenticateRequest(
 
   if (mode === "basic") {
     await verifyBasicAuth(request, env);
+    const defaultUser = await ensureDefaultUser(env.DB);
+    return {
+      actorUserId: defaultUser.id,
+      email: defaultUser.email,
+      displayName: defaultUser.display_name,
+      sub: null,
+      kind: "human",
+    };
   }
 
-  if (mode === "access") {
-    const token = request.headers.get("Cf-Access-Jwt-Assertion");
-    if (!token) {
-      throw new IdentityError("Missing Cf-Access-Jwt-Assertion header", 401);
-    }
-    await verifyAccessJwt(token, env);
+  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!token) {
+    throw new IdentityError("Missing Cf-Access-Jwt-Assertion header", 401);
   }
+
+  const claims = await verifyAccessJwt(token, env);
+  if (claims.kind === "service_token") {
+    return {
+      actorUserId: `service:${claims.commonName ?? "unknown"}`,
+      email: null,
+      displayName: claims.commonName,
+      sub: claims.sub,
+      kind: "service_token",
+      commonName: claims.commonName,
+    };
+  }
+
+  return {
+    actorUserId: claims.email ?? claims.sub ?? "default",
+    email: claims.email,
+    displayName: claims.displayName,
+    sub: claims.sub,
+    kind: "human",
+  };
 }
 
 export async function resolveUser(request: Request, env: Env): Promise<User> {
-  await authenticateRequest(request, env);
+  const principal = await authenticateRequest(request, env);
+  if (principal.kind === "service_token") {
+    throw new IdentityError(
+      "Service token authentication is not permitted for human endpoints",
+      403,
+    );
+  }
   return ensureDefaultUser(env.DB);
 }
 

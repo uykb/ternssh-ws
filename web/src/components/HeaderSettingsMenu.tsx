@@ -37,8 +37,9 @@ export function HeaderSettingsMenu() {
   return (
     <>
       <Button
-        size="sm"
+        size="icon-sm"
         title={t("header.settings")}
+        aria-label={t("header.settings")}
         variant="secondary"
         onClick={() => setOpen(true)}
       >
@@ -47,8 +48,9 @@ export function HeaderSettingsMenu() {
 
       {authMode === "basic" && (
         <Button
-          size="sm"
+          size="icon-sm"
           title={t("security.logout")}
+          aria-label={t("security.logout")}
           variant="secondary"
           disabled={loggingOut}
           onClick={handleLogout}

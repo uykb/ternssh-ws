@@ -5,6 +5,8 @@ import {
   Folder,
   FolderOpen,
   GripVertical,
+  MoreHorizontal,
+  Play,
   Search,
   Server,
   X,
@@ -361,15 +363,67 @@ export function ServerListWidget({
     }
 
     const status = getServerConnectionStatus(context.sessions, node.id);
+    const networkBadges: Array<{ key: string; label: string }> = [];
+    if (node.network_mode === "cf_tunnel_ws") {
+      const label = t("network.badges.cf_tunnel_ws");
+      networkBadges.push({
+        key: "mode",
+        label: label !== "network.badges.cf_tunnel_ws" ? label : "Tunnel",
+      });
+    } else if (node.network_mode === "cf_vpc") {
+      const label = t("network.badges.cf_vpc");
+      networkBadges.push({
+        key: "mode",
+        label: label !== "network.badges.cf_vpc" ? label : "VPC",
+      });
+    } else if (node.network_mode === "tailscale_gateway") {
+      const label = t("network.badges.tailscale_gateway");
+      networkBadges.push({
+        key: "mode",
+        label:
+          label !== "network.badges.tailscale_gateway" ? label : "Tailscale",
+      });
+    } else if (node.network_mode === "socks5") {
+      const key = node.tailscale_ssh
+        ? "network.badges.tailscale_gateway"
+        : "network.badges.socks5";
+      const label = t(key);
+      networkBadges.push({
+        key: "mode",
+        label:
+          label !== key ? label : node.tailscale_ssh ? "Tailscale" : "SOCKS5",
+      });
+    }
+    if (node.jump_server_id) {
+      const label = t("network.badges.jump");
+      networkBadges.push({
+        key: "jump",
+        label: label !== "network.badges.jump" ? label : "Jump",
+      });
+    }
 
     return (
       <>
         <Server className="h-3.5 w-3.5 shrink-0 text-[var(--color-muted-foreground)]" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 truncate">
-            <span className="truncate">{node.name}</span>
+          <div className="flex items-center gap-1.5 truncate">
+            <span className="truncate font-medium">{node.name}</span>
+            {networkBadges.map((badge) => (
+              <span
+                key={badge.key}
+                className="glass-pill inline-flex shrink-0 items-center rounded-full px-1.5 py-0 text-[9px] font-medium leading-4 text-[var(--color-muted-foreground)]"
+              >
+                {badge.label}
+              </span>
+            ))}
             {status && (
-              <span className="shrink-0 text-[10px] text-[var(--color-muted-foreground)]">
+              <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[var(--color-muted-foreground)]">
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    sessionStatusClass(status),
+                  )}
+                />
                 {t(`session.${status}`)}
               </span>
             )}
@@ -378,13 +432,6 @@ export function ServerListWidget({
             {node.username}@{node.host}:{node.port}
           </div>
         </div>
-        <span
-          className={cn(
-            "ml-auto h-2 w-2 shrink-0 rounded-full",
-            sessionStatusClass(status),
-          )}
-          title={status ? t(`session.${status}`) : undefined}
-        />
       </>
     );
   };
@@ -408,7 +455,7 @@ export function ServerListWidget({
         <div className="relative mb-2 shrink-0">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-muted-foreground)]" />
           <Input
-            className="h-8 pl-8 pr-8 text-xs"
+            className="h-9 pl-8 pr-8 text-[16px] sm:h-8 sm:text-xs"
             value={searchQuery}
             placeholder={t("serverList.searchPlaceholder")}
             onChange={(event) => setSearchQuery(event.target.value)}
@@ -416,7 +463,7 @@ export function ServerListWidget({
           {searchQuery && (
             <button
               type="button"
-              className="absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+              className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[var(--color-muted-foreground)] hover:bg-[var(--glass-pill-bg)] hover:text-[var(--color-foreground)]"
               aria-label={t("serverList.clearSearch")}
               onClick={() => setSearchQuery("")}
             >
@@ -499,10 +546,11 @@ export function ServerListWidget({
 
                 <div
                   className={cn(
-                    "group flex items-center gap-1 py-0.5 pr-1 transition-colors hover:bg-[var(--color-secondary)]/50",
-                    isActive && "bg-[var(--color-secondary)]",
-                    connected && !isActive && "bg-[var(--color-secondary)]/30",
-                    showIntoDrop && "bg-[var(--color-secondary)]/70",
+                    "group flex min-h-[42px] items-center gap-1 rounded-xl py-1 pr-1 transition-colors hover:bg-[var(--glass-pill-bg)] sm:min-h-[34px] sm:py-0.5",
+                    isActive &&
+                      "bg-[#0088ff]/12 text-[#005bb5] dark:bg-[#0091ff]/20 dark:text-[#b3d4ff]",
+                    connected && !isActive && "bg-[var(--glass-pill-bg)]/70",
+                    showIntoDrop && "bg-[var(--color-primary)]/18",
                   )}
                   style={{ paddingLeft: depth * 16 + 4 }}
                   onContextMenu={(event) =>
@@ -598,6 +646,42 @@ export function ServerListWidget({
                     }}
                   >
                     {renderNodeLabel(node, isOpen)}
+                  </button>
+
+                  {!isGroup && (
+                    <button
+                      type="button"
+                      className="widget-no-drag inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--color-primary)] opacity-100 transition-[opacity,background-color] hover:bg-[var(--color-primary)]/15 md:opacity-0 md:group-hover:opacity-100"
+                      aria-label={t("mobile.connect")}
+                      title={t("serverList.connect")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void context.onConnectServer(node.id);
+                      }}
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="widget-no-drag inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--color-muted-foreground)] opacity-100 transition-[opacity,background-color] hover:bg-[var(--glass-pill-hover-bg)] hover:text-[var(--color-foreground)] md:opacity-0 md:group-hover:opacity-100"
+                    aria-label={t("mobile.actions")}
+                    onClick={(event) =>
+                      openContextMenu(
+                        event,
+                        isGroup
+                          ? {
+                              kind: "group",
+                              id: node.id,
+                              name: node.name,
+                              expanded: isOpen,
+                            }
+                          : { kind: "server", id: node.id, name: node.name },
+                      )
+                    }
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
                   </button>
                 </div>
               </div>

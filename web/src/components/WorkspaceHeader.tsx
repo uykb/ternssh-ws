@@ -5,9 +5,10 @@ import { useSiteName } from "@/lib/site-name-context";
 
 interface WorkspaceHeaderProps {
   actions?: ReactNode;
+  badge?: ReactNode;
 }
 
-export function WorkspaceHeader({ actions }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ actions, badge }: WorkspaceHeaderProps) {
   const { siteName } = useSiteName();
 
   if (isDesktopApp()) {
@@ -19,6 +20,7 @@ export function WorkspaceHeader({ actions }: WorkspaceHeaderProps) {
       <div className="app-brand">
         <img src="/logo.png" alt="" className="app-brand-logo" />
         <span className="app-brand-name">{siteName}</span>
+        {badge}
       </div>
       <div className="app-header-actions">
         {actions}

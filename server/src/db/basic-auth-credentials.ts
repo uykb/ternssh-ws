@@ -58,6 +58,8 @@ export async function hashPassword(
   };
 }
 
+const textEncoder = new TextEncoder();
+
 export async function verifyPassword(
   password: string,
   storedHash: string,
@@ -66,19 +68,21 @@ export async function verifyPassword(
   const salt = base64ToBytes(storedSalt);
   const expected = base64ToBytes(storedHash);
   const actual = await derivePasswordHash(password, salt);
-  if (actual.length !== expected.length) return false;
-  let diff = 0;
-  for (let i = 0; i < actual.length; i++) {
-    diff |= actual[i] ^ expected[i];
+  const maxLen = Math.max(actual.length, expected.length);
+  let diff = actual.length ^ expected.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (actual[i] ?? 0) ^ (expected[i] ?? 0);
   }
   return diff === 0;
 }
 
 export function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const aBytes = textEncoder.encode(a);
+  const bBytes = textEncoder.encode(b);
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let result = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i++) {
+    result |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
   }
   return result === 0;
 }

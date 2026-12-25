@@ -3,20 +3,24 @@ import { api, type SavedPasswordRecord } from "@/lib/api";
 export interface SavedPassword {
   id: string;
   name: string;
-  content: string;
+  maskedPreview: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 function fromRecord(record: SavedPasswordRecord): SavedPassword {
   return {
     id: record.id,
     name: record.name,
-    content: record.value,
+    maskedPreview: record.maskedPreview ?? "••••••",
+    createdAt: record.created_at,
+    updatedAt: record.updated_at,
   };
 }
 
 export async function listSavedPasswords(): Promise<SavedPassword[]> {
   const { passwords } = await api.listSavedPasswords();
-  return passwords.map(fromRecord);
+  return (passwords ?? []).map(fromRecord);
 }
 
 export async function savePassword(

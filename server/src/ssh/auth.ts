@@ -3,6 +3,18 @@ import { parsePrivateKey } from './openssh-key';
 import { encodeString, concat, readUint32 } from './utils';
 
 export class SSHAuth {
+  /**
+   * Build a "none" auth request (RFC 4252 §5.2), used by Tailscale SSH.
+   */
+  static buildNoneAuthRequest(username: string): Uint8Array {
+    return concat(
+      new Uint8Array([SSH_MSG_USERAUTH_REQUEST]),
+      encodeString(username),
+      encodeString('ssh-connection'),
+      encodeString('none'),
+    );
+  }
+
   static buildPasswordAuthRequest(
     username: string,
     password: string

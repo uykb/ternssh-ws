@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus, ChevronsDown, ChevronsUp, Plus, Settings, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { GlassSelect } from "@/components/ui/glass-select";
 import { api, type Dashboard, type Server, type TreeNode } from "@/lib/api";
 import {
   getSessionsForServer,
@@ -19,6 +20,7 @@ import { parseProcessWidgetConfig } from "@/lib/status-widget-config";
 import { useStatusPollInterval } from "@/lib/status-poll-interval";
 import { useLayoutLocked } from "@/lib/layout-lock";
 import { useLeavePageWarning } from "@/lib/use-leave-page-warning";
+import { useViewport } from "@/lib/use-viewport";
 import { ServerListWidget } from "@/widgets/ServerListWidget";
 import { FileManagerWidget } from "@/widgets/FileManagerWidget";
 import { AiCommandWidget } from "@/widgets/AiCommandWidget";
@@ -42,6 +44,7 @@ import { TerminalSettingsDialog } from "./TerminalSettingsDialog";
 import { AddWidgetMenu } from "./AddWidgetMenu";
 import { DashboardDesktopChrome } from "./DashboardDesktopChrome";
 import { GridDashboard } from "./GridDashboard";
+import { MobileDashboard } from "./MobileDashboard";
 import { findWidgetPlacement, layoutsEqual, type GridItem } from "./grid-utils";
 import { collectAllGroupIds, findServerInTree } from "@/lib/server-tree";
 import {
@@ -112,6 +115,7 @@ function withoutDeadSessionsForServer(
 export function DashboardView() {
   const { t } = useI18n();
   const { gridMargin } = usePersonalization();
+  const { isMobile } = useViewport();
   const layoutLocked = useLayoutLocked();
   const pollIntervalMs = useStatusPollInterval();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -155,6 +159,7 @@ export function DashboardView() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addWidgetMenuOpen, setAddWidgetMenuOpen] = useState(false);
+  const [mobileActiveWidgetId, setMobileActiveWidgetId] = useState<string | null>(null);
   const dashboardRef = useRef<Dashboard | null>(null);
   const persistTimerRef = useRef<number | null>(null);
   const isEditingRef = useRef(false);
@@ -436,6 +441,13 @@ export function DashboardView() {
     manualDisconnectServersRef.current.delete(serverId);
     handleSelectServer(serverId);
 
+    const terminalWidget = dashboardRef.current?.widgets.find(
+      (widget) => widget.type === "terminal",
+    );
+    if (isMobile && terminalWidget) {
+      setMobileActiveWidgetId(terminalWidget.id);
+    }
+
     const forServer = getSessionsForServer(sessionsRef.current, serverId);
     const alive = forServer.find((session) => isSessionAlive(session.status));
     if (alive) {
@@ -459,7 +471,7 @@ export function DashboardView() {
     } catch (err) {
       setError(err instanceof Error ? err.message : t("dashboard.createSessionFailed"));
     }
-  }, [handleSelectServer, t]);
+  }, [handleSelectServer, isMobile, t]);
 
   const handleAddTerminal = useCallback(async (serverId?: string) => {
     const targetServerId = serverId ?? activeServerId;
@@ -835,6 +847,381 @@ export function DashboardView() {
 
   const widgetById = new Map(dashboard.widgets.map((widget) => [widget.id, widget]));
 
+  const activeServerNode = activeServerId
+    ? findServerInTree(tree, activeServerId)
+    : null;
+
+  const renderWidgetActions = (widget: Dashboard["widgets"][number], itemId: string) => {
+    if (widget.type === "server_list") {
+      return (
+        <div className="widget-no-drag flex items-center gap-1">
+          {hasServerGroups && (
+            <>
+              <Button
+                className="widget-no-drag"
+                size="icon-sm"
+                title={t("serverList.expandAll")}
+                variant="secondary"
+                onClick={expandAllServerGroups}
+              >
+                <ChevronsDown className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                className="widget-no-drag"
+                size="icon-sm"
+                title={t("serverList.collapseAll")}
+                variant="secondary"
+                onClick={collapseAllServerGroups}
+              >
+                <ChevronsUp className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          )}
+          <Button
+            className="widget-no-drag px-2.5 sm:px-3"
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setGroupParentId(null);
+              setGroupOpen(true);
+            }}
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t("common.group")}</span>
+          </Button>
+          <Button
+            className="widget-no-drag px-2.5 sm:px-3"
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setAddGroupId(null);
+              setAddOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t("common.add")}</span>
+          </Button>
+        </div>
+      );
+    }
+
+    if (widget.type === "terminal") {
+      return (
+        <div className="widget-no-drag flex items-center gap-1">
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("common.settings")}
+            onClick={() => setTerminalSettingsWidgetId(itemId)}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            className="widget-no-drag hidden sm:inline-flex"
+            disabled={!activeServerId}
+            size="icon-sm"
+            title={t("terminal.newTab")}
+            variant="secondary"
+            onClick={() => void handleAddTerminal()}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+          <Badge className="hidden sm:inline-flex">{terminalBadge}</Badge>
+        </div>
+      );
+    }
+
+    if (widget.type === "file_manager") {
+      return (
+        <div className="widget-no-drag flex items-center gap-1">
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("common.settings")}
+            onClick={() => setFileManagerSettingsWidgetId(itemId)}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("widget.deleteTitle")}
+            onClick={() => handleRemoveWidget(itemId)}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      );
+    }
+
+    if (widget.type === "status" || widget.type === "network" || widget.type === "container") {
+      return (
+        <Button
+          className="widget-no-drag"
+          size="icon-sm"
+          variant="secondary"
+          title={t("widget.deleteTitle")}
+          onClick={() => handleRemoveWidget(itemId)}
+        >
+          <X className="h-3.5 w-3.5" />
+        </Button>
+      );
+    }
+
+    if (widget.type === "process") {
+      return (
+        <div className="widget-no-drag flex items-center gap-1">
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("common.settings")}
+            onClick={() => setProcessSettingsWidgetId(itemId)}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("widget.deleteTitle")}
+            onClick={() => handleRemoveWidget(itemId)}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      );
+    }
+
+    if (widget.type === "quick_commands") {
+      const quickConfig = parseQuickCommandsConfig(widget.config_json);
+      const targetMode = quickConfig.targetMode ?? "current";
+
+      return (
+        <div className="widget-no-drag flex items-center gap-1">
+          <GlassSelect
+            size="sm"
+            className="max-w-[7.5rem]"
+            value={targetMode}
+            onChange={(event) => {
+              handleWidgetConfigChange(
+                widget.id,
+                serializeQuickCommandsConfig({
+                  ...quickConfig,
+                  targetMode: event.target.value as QuickCommandTargetMode,
+                }),
+              );
+            }}
+          >
+            <option value="current">
+              {t("quickCommands.targetCurrent")}
+            </option>
+            <option value="all">{t("quickCommands.targetAll")}</option>
+          </GlassSelect>
+          <Button
+            className="widget-no-drag px-2.5 sm:px-3"
+            size="sm"
+            variant="secondary"
+            onClick={() => setQuickCommandAddWidgetId(itemId)}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t("common.add")}</span>
+          </Button>
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("widget.deleteTitle")}
+            onClick={() => handleRemoveWidget(itemId)}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      );
+    }
+
+    if (widget.type === "ai_command") {
+      return (
+        <div className="widget-no-drag flex items-center gap-1">
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("common.settings")}
+            onClick={() => setAiSettingsWidgetId(itemId)}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            className="widget-no-drag"
+            size="icon-sm"
+            variant="secondary"
+            title={t("widget.deleteTitle")}
+            onClick={() => handleRemoveWidget(itemId)}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const renderWidgetBody = (widget: Dashboard["widgets"][number]) => {
+    if (widget.type === "server_list") {
+      return (
+        <ServerListWidget
+          tree={tree}
+          loading={loading}
+          moving={treeMoving}
+          context={widgetContext}
+          expanded={serverListExpanded}
+          onExpandedChange={setServerListExpanded}
+          onDeleteServer={(serverId) => void handleDeleteServer(serverId)}
+          onDeleteGroup={(groupId) => void handleDeleteGroup(groupId)}
+          onMoveItem={handleMoveItem}
+          onAddServer={(groupId) => {
+            setAddGroupId(groupId);
+            setAddOpen(true);
+          }}
+          onAddGroup={(parentId) => {
+            setGroupParentId(parentId);
+            setGroupOpen(true);
+          }}
+          onRenameGroup={(groupId, name) => {
+            setRenameGroupId(groupId);
+            setRenameGroupName(name);
+            setRenameOpen(true);
+          }}
+          onCopyServer={(serverId) => {
+            const source = findServerInTree(tree, serverId);
+            if (!source) return;
+            setCopySource(source);
+            setCopyOpen(true);
+          }}
+          onEditServer={(serverId) => {
+            const target = findServerInTree(tree, serverId);
+            if (!target) return;
+            setEditServer(target);
+            setEditOpen(true);
+          }}
+        />
+      );
+    }
+
+    if (widget.type === "terminal") {
+      return (
+        <TerminalWidget
+          serverSessions={serverSessionsForTerminal}
+          allSessions={sessionList}
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          configJson={widget.config_json}
+          onSelectSession={setActiveSessionId}
+          onAddTerminal={() => void handleAddTerminal()}
+          onCloseTerminal={handleCloseTerminal}
+          onSessionStatusChange={handleSessionStatusChange}
+          onSessionClosed={handleSessionClosed}
+        />
+      );
+    }
+
+    if (widget.type === "file_manager") {
+      return (
+        <FileManagerWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          sessions={sessions}
+          configJson={widget.config_json}
+        />
+      );
+    }
+
+    if (widget.type === "status") {
+      return (
+        <StatusWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          pollIntervalMs={pollIntervalMs}
+          sessions={sessions}
+          tree={tree}
+        />
+      );
+    }
+
+    if (widget.type === "network") {
+      return (
+        <NetworkStatusWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          pollIntervalMs={pollIntervalMs}
+          sessions={sessions}
+          tree={tree}
+        />
+      );
+    }
+
+    if (widget.type === "process") {
+      const processConfig = parseProcessWidgetConfig(widget.config_json);
+      return (
+        <ProcessStatusWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          pollIntervalMs={pollIntervalMs}
+          processLimit={processConfig.processLimit}
+          sessions={sessions}
+          tree={tree}
+        />
+      );
+    }
+
+    if (widget.type === "container") {
+      return (
+        <ContainerStatusWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          pollIntervalMs={pollIntervalMs}
+          sessions={sessions}
+          tree={tree}
+        />
+      );
+    }
+
+    if (widget.type === "quick_commands") {
+      return (
+        <QuickCommandsWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          configJson={widget.config_json}
+          sessions={sessions}
+          onConfigChange={(configJson) =>
+            handleWidgetConfigChange(widget.id, configJson)
+          }
+        />
+      );
+    }
+
+    if (widget.type === "ai_command") {
+      return (
+        <AiCommandWidget
+          activeServerId={activeServerId}
+          activeSessionId={activeSessionId}
+          sessions={sessions}
+        />
+      );
+    }
+
+    return (
+      <div className="flex h-full items-center justify-center p-3 text-sm text-[var(--color-muted-foreground)]">
+        {t("widget.comingSoon", { type: widget.type })}
+      </div>
+    );
+  };
+
   return (
     <>
       <DashboardDesktopChrome
@@ -848,11 +1235,20 @@ export function DashboardView() {
       />
 
       <WorkspaceHeader
+        badge={
+          isMobile && activeServerNode ? (
+            <Badge className="max-w-[140px] truncate text-[10px]">
+              {activeServerNode.name}
+            </Badge>
+          ) : undefined
+        }
         actions={
           <>
             <AddWidgetMenu
               existingTypes={existingWidgetTypes}
-              onAdd={handleAddWidget}
+              onAdd={(type) => {
+                handleAddWidget(type);
+              }}
               disabled={loading}
             />
           </>
@@ -861,393 +1257,50 @@ export function DashboardView() {
 
       <div className="workspace">
       {error && (
-        <div className="workspace-toast text-[var(--color-destructive)]">{error}</div>
+        <div className="workspace-toast flex items-center gap-2 text-[var(--color-destructive)]">
+          <span className="truncate">{error}</span>
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--glass-pill-bg)]"
+            onClick={() => setError(null)}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
       )}
 
-      <GridDashboard
-        layout={layout}
-        margin={[gridMargin, gridMargin]}
-        layoutLocked={layoutLocked}
-        onLayoutChange={handleLayoutChange}
-        getItemTitle={(item) => {
-          const widget = widgetById.get(item.i);
-          if (!widget) return t("common.widget");
-          return t(widgetTitleKey(widget.type));
-        }}
-        renderHandleActions={(item) => {
-          const widget = widgetById.get(item.i);
-          if (!widget) return null;
-
-          if (widget.type === "server_list") {
-            return (
-              <div className="widget-no-drag flex items-center gap-1">
-                <Button
-                  className="widget-no-drag"
-                  disabled={!hasServerGroups}
-                  size="sm"
-                  title={t("serverList.expandAll")}
-                  variant="secondary"
-                  onClick={expandAllServerGroups}
-                >
-                  <ChevronsDown className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  disabled={!hasServerGroups}
-                  size="sm"
-                  title={t("serverList.collapseAll")}
-                  variant="secondary"
-                  onClick={collapseAllServerGroups}
-                >
-                  <ChevronsUp className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setGroupParentId(null);
-                    setGroupOpen(true);
-                  }}
-                >
-                  <FolderPlus className="mr-1 h-3 w-3" />
-                  {t("common.group")}
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setAddGroupId(null);
-                    setAddOpen(true);
-                  }}
-                >
-                  <Plus className="mr-1 h-3 w-3" />
-                  {t("common.add")}
-                </Button>
-              </div>
-            );
-          }
-
-          if (widget.type === "terminal") {
-            return (
-              <div className="widget-no-drag flex items-center gap-1">
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("common.settings")}
-                  onClick={() => setTerminalSettingsWidgetId(item.i)}
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  disabled={!activeServerId}
-                  size="sm"
-                  title={t("terminal.newTab")}
-                  variant="secondary"
-                  onClick={() => void handleAddTerminal()}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-                <Badge>{terminalBadge}</Badge>
-              </div>
-            );
-          }
-
-          if (widget.type === "file_manager") {
-            return (
-              <div className="widget-no-drag flex items-center gap-1">
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("common.settings")}
-                  onClick={() => setFileManagerSettingsWidgetId(item.i)}
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("widget.deleteTitle")}
-                  onClick={() => handleRemoveWidget(item.i)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            );
-          }
-
-          if (widget.type === "status" || widget.type === "network" || widget.type === "container") {
-            return (
-              <Button
-                className="widget-no-drag"
-                size="sm"
-                variant="secondary"
-                title={t("widget.deleteTitle")}
-                onClick={() => handleRemoveWidget(item.i)}
-              >
-                <X className="h-3.5 w-3.5" />
-              </Button>
-            );
-          }
-
-          if (widget.type === "process") {
-            return (
-              <div className="widget-no-drag flex items-center gap-1">
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("common.settings")}
-                  onClick={() => setProcessSettingsWidgetId(item.i)}
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("widget.deleteTitle")}
-                  onClick={() => handleRemoveWidget(item.i)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            );
-          }
-
-          if (widget.type === "quick_commands") {
-            const quickConfig = parseQuickCommandsConfig(widget.config_json);
-            const targetMode = quickConfig.targetMode ?? "current";
-
-            return (
-              <div className="widget-no-drag flex items-center gap-1">
-                <select
-                  className="widget-no-drag h-8 max-w-[7.5rem] bg-[var(--color-secondary)] px-2 text-xs"
-                  value={targetMode}
-                  onChange={(event) => {
-                    handleWidgetConfigChange(
-                      widget.id,
-                      serializeQuickCommandsConfig({
-                        ...quickConfig,
-                        targetMode: event.target
-                          .value as QuickCommandTargetMode,
-                      }),
-                    );
-                  }}
-                >
-                  <option value="current">
-                    {t("quickCommands.targetCurrent")}
-                  </option>
-                  <option value="all">{t("quickCommands.targetAll")}</option>
-                </select>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setQuickCommandAddWidgetId(item.i)}
-                >
-                  <Plus className="mr-1 h-3 w-3" />
-                  {t("common.add")}
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("widget.deleteTitle")}
-                  onClick={() => handleRemoveWidget(item.i)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            );
-          }
-
-          if (widget.type === "ai_command") {
-            return (
-              <div className="widget-no-drag flex items-center gap-1">
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("common.settings")}
-                  onClick={() => setAiSettingsWidgetId(item.i)}
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  className="widget-no-drag"
-                  size="sm"
-                  variant="secondary"
-                  title={t("widget.deleteTitle")}
-                  onClick={() => handleRemoveWidget(item.i)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            );
-          }
-
-          return null;
-        }}
-        renderItem={(item) => {
-          const widget = widgetById.get(item.i);
-          if (!widget) return null;
-
-          if (widget.type === "server_list") {
-            return (
-              <ServerListWidget
-                tree={tree}
-                loading={loading}
-                moving={treeMoving}
-                context={widgetContext}
-                expanded={serverListExpanded}
-                onExpandedChange={setServerListExpanded}
-                onDeleteServer={(serverId) => void handleDeleteServer(serverId)}
-                onDeleteGroup={(groupId) => void handleDeleteGroup(groupId)}
-                onMoveItem={handleMoveItem}
-                onAddServer={(groupId) => {
-                  setAddGroupId(groupId);
-                  setAddOpen(true);
-                }}
-                onAddGroup={(parentId) => {
-                  setGroupParentId(parentId);
-                  setGroupOpen(true);
-                }}
-                onRenameGroup={(groupId, name) => {
-                  setRenameGroupId(groupId);
-                  setRenameGroupName(name);
-                  setRenameOpen(true);
-                }}
-                onCopyServer={(serverId) => {
-                  const source = findServerInTree(tree, serverId);
-                  if (!source) return;
-                  setCopySource(source);
-                  setCopyOpen(true);
-                }}
-                onEditServer={(serverId) => {
-                  const target = findServerInTree(tree, serverId);
-                  if (!target) return;
-                  setEditServer(target);
-                  setEditOpen(true);
-                }}
-              />
-            );
-          }
-
-          if (widget.type === "terminal") {
-            return (
-              <TerminalWidget
-                serverSessions={serverSessionsForTerminal}
-                allSessions={sessionList}
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                configJson={widget.config_json}
-                onSelectSession={setActiveSessionId}
-                onAddTerminal={() => void handleAddTerminal()}
-                onCloseTerminal={handleCloseTerminal}
-                onSessionStatusChange={handleSessionStatusChange}
-                onSessionClosed={handleSessionClosed}
-              />
-            );
-          }
-
-          if (widget.type === "file_manager") {
-            return (
-              <FileManagerWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                sessions={sessions}
-                configJson={widget.config_json}
-              />
-            );
-          }
-
-          if (widget.type === "status") {
-            return (
-              <StatusWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                pollIntervalMs={pollIntervalMs}
-                sessions={sessions}
-                tree={tree}
-              />
-            );
-          }
-
-          if (widget.type === "network") {
-            return (
-              <NetworkStatusWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                pollIntervalMs={pollIntervalMs}
-                sessions={sessions}
-                tree={tree}
-              />
-            );
-          }
-
-          if (widget.type === "process") {
-            const processConfig = parseProcessWidgetConfig(widget.config_json);
-            return (
-              <ProcessStatusWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                pollIntervalMs={pollIntervalMs}
-                processLimit={processConfig.processLimit}
-                sessions={sessions}
-                tree={tree}
-              />
-            );
-          }
-
-          if (widget.type === "container") {
-            return (
-              <ContainerStatusWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                pollIntervalMs={pollIntervalMs}
-                sessions={sessions}
-                tree={tree}
-              />
-            );
-          }
-
-          if (widget.type === "quick_commands") {
-            return (
-              <QuickCommandsWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                configJson={widget.config_json}
-                sessions={sessions}
-                onConfigChange={(configJson) =>
-                  handleWidgetConfigChange(widget.id, configJson)
-                }
-              />
-            );
-          }
-
-          if (widget.type === "ai_command") {
-            return (
-              <AiCommandWidget
-                activeServerId={activeServerId}
-                activeSessionId={activeSessionId}
-                sessions={sessions}
-              />
-            );
-          }
-
-          return (
-            <div className="flex h-full items-center justify-center p-3 text-sm text-[var(--color-muted-foreground)]">
-              {t("widget.comingSoon", { type: widget.type })}
-            </div>
-          );
-        }}
-      />
+      {isMobile ? (
+        <MobileDashboard
+          widgets={dashboard.widgets}
+          activeWidgetId={mobileActiveWidgetId}
+          onSelectWidget={setMobileActiveWidgetId}
+          renderHandleActions={(widget) => renderWidgetActions(widget, widget.id)}
+          renderItem={renderWidgetBody}
+        />
+      ) : (
+        <GridDashboard
+          layout={layout}
+          margin={[gridMargin, gridMargin]}
+          layoutLocked={layoutLocked}
+          onLayoutChange={handleLayoutChange}
+          getItemTitle={(item) => {
+            const widget = widgetById.get(item.i);
+            if (!widget) return t("common.widget");
+            return t(widgetTitleKey(widget.type));
+          }}
+          renderHandleActions={(item) => {
+            const widget = widgetById.get(item.i);
+            if (!widget) return null;
+            return renderWidgetActions(widget, item.i);
+          }}
+          renderItem={(item) => {
+            const widget = widgetById.get(item.i);
+            if (!widget) return null;
+            return renderWidgetBody(widget);
+          }}
+        />
+      )}
 
       <AddServerDialog
         open={addOpen}

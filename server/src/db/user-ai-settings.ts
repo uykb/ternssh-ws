@@ -1,3 +1,9 @@
+import {
+  decryptSecret,
+  encryptSecret,
+  maskSecretPreview,
+} from "../lib/crypto-envelope";
+
 export interface UserAiSettingsRecord {
   user_id: string;
   api_base_url: string;
@@ -12,6 +18,13 @@ export interface UserAiSettings {
   model: string;
 }
 
+export interface UserAiSettingsPublic {
+  apiBaseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+}
+
 export const DEFAULT_USER_AI_SETTINGS: UserAiSettings = {
   apiBaseUrl: "https://api.openai.com/v1",
   apiKey: "",
@@ -22,11 +35,37 @@ function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "") || DEFAULT_USER_AI_SETTINGS.apiBaseUrl;
 }
 
-function toSettings(record: UserAiSettingsRecord | null): UserAiSettings {
+export function toPublicUserAiSettings(
+  settings: UserAiSettings,
+): UserAiSettingsPublic {
+  const hasApiKey = Boolean(settings.apiKey.trim());
+  return {
+    apiBaseUrl: settings.apiBaseUrl,
+    model: settings.model,
+    hasApiKey,
+    apiKeyMasked: hasApiKey ? maskSecretPreview(settings.apiKey) : "",
+  };
+}
+
+async function toSettings(
+  record: UserAiSettingsRecord | null,
+  userId: string,
+  env?: Env,
+): Promise<UserAiSettings> {
   if (!record) return { ...DEFAULT_USER_AI_SETTINGS };
+
+  let apiKey = record.api_key ?? "";
+  if (apiKey && env) {
+    apiKey = await decryptSecret(env, apiKey, {
+      table: "user_ai_settings",
+      userId,
+      recordId: userId,
+    });
+  }
+
   return {
     apiBaseUrl: normalizeBaseUrl(record.api_base_url),
-    apiKey: record.api_key ?? "",
+    apiKey,
     model: record.model.trim() || DEFAULT_USER_AI_SETTINGS.model,
   };
 }
@@ -34,6 +73,7 @@ function toSettings(record: UserAiSettingsRecord | null): UserAiSettings {
 export async function getUserAiSettings(
   db: D1Database,
   userId: string,
+  env?: Env,
 ): Promise<UserAiSettings> {
   const row = await db
     .prepare(
@@ -44,17 +84,38 @@ export async function getUserAiSettings(
     .bind(userId)
     .first<UserAiSettingsRecord>();
 
-  return toSettings(row);
+  return toSettings(row, userId, env);
 }
 
 export async function updateUserAiSettings(
   db: D1Database,
   userId: string,
-  input: UserAiSettings,
+  input: {
+    apiBaseUrl: string;
+    apiKey?: string;
+    model: string;
+  },
+  env?: Env,
 ): Promise<UserAiSettings> {
   const apiBaseUrl = normalizeBaseUrl(input.apiBaseUrl);
-  const apiKey = input.apiKey;
   const model = input.model.trim() || DEFAULT_USER_AI_SETTINGS.model;
+
+  let plainApiKey = typeof input.apiKey === "string" ? input.apiKey : "";
+  if (!plainApiKey.trim()) {
+    const existing = await getUserAiSettings(db, userId, env);
+    if (existing.apiKey) {
+      plainApiKey = existing.apiKey;
+    }
+  }
+
+  const storedApiKey =
+    plainApiKey && env
+      ? await encryptSecret(env, plainApiKey, {
+          table: "user_ai_settings",
+          userId,
+          recordId: userId,
+        })
+      : plainApiKey;
 
   await db
     .prepare(
@@ -66,10 +127,10 @@ export async function updateUserAiSettings(
          model = excluded.model,
          updated_at = datetime('now')`,
     )
-    .bind(userId, apiBaseUrl, apiKey, model)
+    .bind(userId, apiBaseUrl, storedApiKey, model)
     .run();
 
-  return getUserAiSettings(db, userId);
+  return getUserAiSettings(db, userId, env);
 }
 
 export async function deleteUserAiSettings(

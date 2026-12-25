@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { GlassTabs } from "@/components/ui/glass-tabs";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
 import type {
@@ -37,20 +38,18 @@ export function TerminalThemeSettings({
 
   return (
     <div className="grid gap-2">
-      <Label htmlFor={`${idPrefix}-terminal-theme`}>
-        {t("terminal.terminalTheme")}
-      </Label>
-      <select
-        id={`${idPrefix}-terminal-theme`}
-        className="flex h-9 w-full bg-[var(--color-secondary)] px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
+      <Label>{t("terminal.terminalTheme")}</Label>
+      <GlassTabs<TerminalThemeMode>
+        fullWidth
+        size="sm"
         value={terminalTheme.mode}
-        onChange={(event) =>
-          onModeChange(event.target.value as TerminalThemeMode)
-        }
-      >
-        <option value="default">{t("terminal.terminalThemeDefault")}</option>
-        <option value="custom">{t("terminal.terminalThemeCustom")}</option>
-      </select>
+        onChange={onModeChange}
+        aria-label={t("terminal.terminalTheme")}
+        options={[
+          { value: "default", label: t("terminal.terminalThemeDefault") },
+          { value: "custom", label: t("terminal.terminalThemeCustom") },
+        ]}
+      />
 
       <div className="terminal-theme-preview flex h-10 items-center gap-2 border border-[var(--color-border)] px-2 font-mono text-[11px] text-[var(--color-foreground)]">
         <span
@@ -77,7 +76,7 @@ export function TerminalThemeSettings({
                 id={`${idPrefix}-terminal-color-${key}`}
                 type="color"
                 value={terminalTheme.custom[key]}
-                className="h-9 w-full cursor-pointer border border-[var(--color-border)] bg-transparent p-1"
+                className="h-9 w-full cursor-pointer rounded-xl border border-[var(--glass-border)] bg-transparent p-1"
                 onChange={(event) => onColorChange(key, event.target.value)}
               />
             </div>

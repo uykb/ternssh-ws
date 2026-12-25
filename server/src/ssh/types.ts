@@ -40,17 +40,30 @@ export interface AuthResult {
   partialSuccess?: boolean;
 }
 
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  publicKeyB64: string;
+}
+
+export type HostKeyVerifyHook = (
+  info: HostKeyInfo,
+) => Promise<'allow' | 'reject'>;
+
 export interface SSHConnectionConfig {
   host: string;
   port: number;
   username: string;
   password: string;
-  authMethod?: 'password' | 'publickey';
+  authMethod?: 'password' | 'publickey' | 'none';
   privateKey?: string;
   privateKeyPassphrase?: string;
   cols?: number;
   rows?: number;
   expectedFingerprint?: string;
+  onVerifyHostKey?: HostKeyVerifyHook;
 }
 
 export interface TerminalSize {

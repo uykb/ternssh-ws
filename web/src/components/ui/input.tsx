@@ -8,7 +8,7 @@ export function Input({
   return (
     <input
       className={cn(
-        "flex h-9 w-full bg-[var(--color-secondary)] px-3 py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]",
+        "glass-input flex h-10 w-full rounded-full px-4 py-1 text-[16px] text-[var(--color-foreground)] placeholder:text-[var(--color-muted-foreground)]/70 outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm",
         className,
       )}
       {...props}

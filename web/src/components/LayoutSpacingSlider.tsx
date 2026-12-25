@@ -1,3 +1,4 @@
+import { GlassSlider } from "@/components/ui/glass-slider";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
 import {
@@ -14,19 +15,18 @@ export function LayoutSpacingSlider() {
     <div className="grid gap-2">
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="app-layout-spacing">{t("header.layoutSpacing")}</Label>
-        <span className="text-xs tabular-nums text-[var(--color-muted-foreground)]">
+        <span className="text-xs font-medium tabular-nums text-[var(--color-muted-foreground)]">
           {gridMargin}px
         </span>
       </div>
-      <input
+      <GlassSlider
         id="app-layout-spacing"
-        type="range"
         min={GRID_MARGIN_MIN}
         max={GRID_MARGIN_MAX}
         step={2}
         value={gridMargin}
-        className="h-2 w-full cursor-pointer accent-[var(--color-primary)]"
-        onChange={(event) => setGridMargin(Number(event.target.value))}
+        aria-label={t("header.layoutSpacing")}
+        onChange={setGridMargin}
       />
       <p className="text-[11px] text-[var(--color-muted-foreground)]">
         {t("header.layoutSpacingHint")}

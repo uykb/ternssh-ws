@@ -9,6 +9,7 @@ import {
   FolderUp,
   Home,
   Link2,
+  MoreHorizontal,
   RefreshCw,
   Trash2,
   Upload,
@@ -1135,9 +1136,9 @@ export function FileManagerWidget({
             </span>
           </div>
           <div className="mt-1 flex items-center gap-2">
-            <div className="h-1.5 min-w-0 flex-1 bg-[var(--color-secondary)]">
+            <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-secondary)]">
               <div
-                className="h-full bg-[var(--color-primary)] transition-all"
+                className="h-full rounded-full bg-[var(--color-primary)] transition-all"
                 style={{
                   width: `${uploadState.total > 0 ? Math.min(100, (uploadState.loaded / uploadState.total) * 100) : 0}%`,
                 }}
@@ -1164,9 +1165,9 @@ export function FileManagerWidget({
               {formatUploadProgress(downloadState.loaded, downloadState.total)}
             </span>
           </div>
-          <div className="mt-1 h-1.5 bg-[var(--color-secondary)]">
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--color-secondary)]">
             <div
-              className="h-full bg-sky-400 transition-all"
+              className="h-full rounded-full bg-sky-400 transition-all"
               style={{
                 width: `${downloadState.total > 0 ? Math.min(100, (downloadState.loaded / downloadState.total) * 100) : 0}%`,
               }}
@@ -1212,16 +1213,30 @@ export function FileManagerWidget({
                   }
                 >
                   <td className="px-3 py-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Icon
-                        className={cn(
-                          "h-3.5 w-3.5 shrink-0",
-                          entry.isDir
-                            ? "text-[var(--color-folder)]"
-                            : "text-[var(--color-muted-foreground)]",
-                        )}
-                      />
-                      <span className="truncate">{entry.name}</span>
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Icon
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0",
+                            entry.isDir
+                              ? "text-[var(--color-folder)]"
+                              : "text-[var(--color-muted-foreground)]",
+                          )}
+                        />
+                        <span className="truncate">{entry.name}</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={t("mobile.actions")}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--color-muted-foreground)] hover:bg-[var(--glass-pill-hover-bg)] hover:text-[var(--color-foreground)] sm:hidden"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedName(entry.name);
+                          openContextMenu(event, { kind: "entry", entry });
+                        }}
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
                     </div>
                   </td>
                   <td className="hidden px-3 py-2 text-[var(--color-muted-foreground)] sm:table-cell">
@@ -1264,8 +1279,8 @@ export function FileManagerWidget({
       </div>
 
       {dragActive && ready && !uploading && !downloading && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed border-[var(--color-primary)] bg-[var(--color-background)]/80">
-          <div className="rounded-sm bg-[var(--color-card)] px-4 py-3 text-sm shadow-lg">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[22px] border-2 border-dashed border-[var(--color-primary)] bg-[var(--color-background)]/75 backdrop-blur-sm">
+          <div className="glass-pill rounded-full px-4 py-2.5 text-sm shadow-lg">
             {t("fileManager.dropToUpload", { path: remotePath })}
           </div>
         </div>

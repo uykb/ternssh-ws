@@ -1,4 +1,5 @@
 import { BackgroundUpload } from "@/components/BackgroundUpload";
+import { GlassPresetSelect } from "@/components/GlassPresetSelect";
 import { LayoutSpacingSlider } from "@/components/LayoutSpacingSlider";
 import { ThemeSelect } from "@/components/ThemeSelect";
 import { WidgetOpacitySlider } from "@/components/WidgetOpacitySlider";
@@ -8,7 +9,7 @@ export function PersonalizationSection() {
   const t = useT();
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
       <div>
         <h3 className="text-sm font-semibold">{t("header.personalization")}</h3>
         <p className="mt-1 text-[11px] text-[var(--color-muted-foreground)]">
@@ -17,6 +18,7 @@ export function PersonalizationSection() {
       </div>
 
       <ThemeSelect />
+      <GlassPresetSelect />
       <BackgroundUpload />
       <WidgetOpacitySlider />
       <LayoutSpacingSlider />

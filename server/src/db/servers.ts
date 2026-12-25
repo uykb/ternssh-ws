@@ -1,11 +1,34 @@
+import { decryptSecret, encryptSecret } from "../lib/crypto-envelope";
 import { newId } from "../lib/id";
 import {
   mergePrivateKeyCredential,
   validatePrivateKeyCredential,
 } from "../lib/private-key-credential";
+import {
+  isNetworkMode,
+  type NetworkMode,
+} from "../ssh/transports/types";
 import type { GroupRecord, ServerPublic, ServerRecord, TreeNode } from "../types";
+import { getNetworkProfile } from "./network-profiles";
 
-function toPublic(server: ServerRecord): ServerPublic {
+export type ServerRecordWithNetwork = ServerRecord & {
+  network_mode?: NetworkMode;
+  network_profile_id?: string | null;
+  jump_server_id?: string | null;
+  tailscale_ssh?: number;
+};
+
+export type ServerPublicWithNetwork = ServerPublic & {
+  network_mode: NetworkMode;
+  network_profile_id: string | null;
+  jump_server_id: string | null;
+  tailscale_ssh: boolean;
+};
+
+function toPublic(server: ServerRecordWithNetwork): ServerPublicWithNetwork {
+  const networkMode: NetworkMode = isNetworkMode(server.network_mode)
+    ? server.network_mode
+    : "direct";
   return {
     id: server.id,
     name: server.name,
@@ -15,9 +38,105 @@ function toPublic(server: ServerRecord): ServerPublic {
     auth_type: server.auth_type,
     group_id: server.group_id,
     sort_order: server.sort_order,
+    network_mode: networkMode,
+    network_profile_id: server.network_profile_id ?? null,
+    jump_server_id: server.jump_server_id ?? null,
+    tailscale_ssh: Boolean(server.tailscale_ssh),
     created_at: server.created_at,
     updated_at: server.updated_at,
   };
+}
+
+async function validateNetworkSettings(
+  db: D1Database,
+  userId: string,
+  networkMode: NetworkMode,
+  networkProfileId: string | null,
+): Promise<{ networkMode: NetworkMode; networkProfileId: string | null }> {
+  if (!isNetworkMode(networkMode)) {
+    throw new Error("invalid network_mode");
+  }
+
+  if (networkMode === "direct") {
+    return { networkMode: "direct", networkProfileId: null };
+  }
+
+  if (!networkProfileId) {
+    throw new Error(
+      "network_profile_id is required when network_mode is not direct",
+    );
+  }
+
+  const profile = await getNetworkProfile(db, userId, networkProfileId);
+  if (!profile) {
+    throw new Error("network profile not found");
+  }
+  if (profile.type !== networkMode) {
+    throw new Error(
+      `network profile type mismatch: expected ${networkMode}, got ${profile.type}`,
+    );
+  }
+
+  return { networkMode, networkProfileId };
+}
+
+async function validateJumpServerChain(
+  db: D1Database,
+  userId: string,
+  serverId: string | null,
+  jumpServerId: string | null,
+): Promise<void> {
+  if (!jumpServerId) return;
+  if (serverId && jumpServerId === serverId) {
+    throw new Error("cannot set server as its own jump host");
+  }
+
+  const { results } = await db
+    .prepare("SELECT id, jump_server_id FROM servers WHERE user_id = ?")
+    .bind(userId)
+    .all<{ id: string; jump_server_id: string | null }>();
+
+  const graph = new Map<string, string | null>();
+  for (const row of results ?? []) {
+    graph.set(row.id, row.jump_server_id ?? null);
+  }
+
+  if (!graph.has(jumpServerId)) {
+    throw new Error("jump server not found");
+  }
+
+  if (serverId) {
+    graph.set(serverId, jumpServerId);
+  }
+
+  const checkChainFrom = (startId: string | null, firstHop: string | null) => {
+    const visited = new Set<string>();
+    if (startId) visited.add(startId);
+    let current = firstHop;
+    let hops = 0;
+
+    while (current) {
+      if (visited.has(current)) {
+        throw new Error("jump server cycle detected");
+      }
+      hops++;
+      if (hops > 2) {
+        throw new Error("jump server chain cannot exceed 2 hops");
+      }
+      visited.add(current);
+      current = graph.get(current) ?? null;
+    }
+  };
+
+  checkChainFrom(serverId, jumpServerId);
+
+  if (serverId) {
+    for (const [nodeId, nextHop] of graph.entries()) {
+      if (nextHop) {
+        checkChainFrom(nodeId, nextHop);
+      }
+    }
+  }
 }
 
 export async function listGroups(
@@ -52,15 +171,16 @@ export async function getGroup(
 export async function listServersRaw(
   db: D1Database,
   userId: string,
-): Promise<ServerRecord[]> {
+): Promise<ServerRecordWithNetwork[]> {
   const { results } = await db
     .prepare(
       `SELECT id, user_id, name, host, port, username, auth_type, credential_ref,
-              group_id, sort_order, created_at, updated_at
+              group_id, sort_order, network_mode, network_profile_id,
+              jump_server_id, tailscale_ssh, created_at, updated_at
        FROM servers WHERE user_id = ? ORDER BY sort_order ASC, created_at ASC`,
     )
     .bind(userId)
-    .all<ServerRecord>();
+    .all<ServerRecordWithNetwork>();
 
   return results ?? [];
 }
@@ -68,14 +188,14 @@ export async function listServersRaw(
 export async function listServers(
   db: D1Database,
   userId: string,
-): Promise<ServerPublic[]> {
+): Promise<ServerPublicWithNetwork[]> {
   const servers = await listServersRaw(db, userId);
   return servers.map(toPublic);
 }
 
 export function buildServerTree(
   groups: GroupRecord[],
-  servers: ServerRecord[],
+  servers: ServerRecordWithNetwork[],
 ): TreeNode[] {
   function buildLevel(parentId: string | null): TreeNode[] {
     const groupNodes: TreeNode[] = groups
@@ -119,15 +239,16 @@ export async function getServer(
   db: D1Database,
   userId: string,
   serverId: string,
-): Promise<ServerRecord | null> {
+): Promise<ServerRecordWithNetwork | null> {
   return db
     .prepare(
       `SELECT id, user_id, name, host, port, username, auth_type, credential_ref,
-              group_id, sort_order, created_at, updated_at
+              group_id, sort_order, network_mode, network_profile_id,
+              jump_server_id, tailscale_ssh, created_at, updated_at
        FROM servers WHERE id = ? AND user_id = ?`,
     )
     .bind(serverId, userId)
-    .first<ServerRecord>();
+    .first<ServerRecordWithNetwork>();
 }
 
 async function nextSortOrder(
@@ -258,20 +379,47 @@ export async function createServer(
     auth_type: "password" | "private_key";
     credential: string;
     group_id?: string | null;
+    network_mode?: NetworkMode;
+    network_profile_id?: string | null;
+    jump_server_id?: string | null;
+    tailscale_ssh?: boolean;
   },
-): Promise<ServerPublic> {
+  env?: Env,
+): Promise<ServerPublicWithNetwork> {
   const groupId = input.group_id ?? null;
   if (groupId) {
     const group = await getGroup(db, userId, groupId);
     if (!group) throw new Error("group not found");
   }
 
-  const credential =
-    input.auth_type === "private_key"
+  const tailscaleSsh = Boolean(input.tailscale_ssh);
+  const authType: "password" | "private_key" = tailscaleSsh
+    ? "password"
+    : input.auth_type;
+
+  const { networkMode, networkProfileId } = await validateNetworkSettings(
+    db,
+    userId,
+    input.network_mode ?? "direct",
+    input.network_profile_id ?? null,
+  );
+  const jumpServerId = input.jump_server_id?.trim() || null;
+  await validateJumpServerChain(db, userId, null, jumpServerId);
+
+  const credential = tailscaleSsh
+    ? (input.credential?.trim() ?? "")
+    : authType === "private_key"
       ? validatePrivateKeyCredential(input.credential)
       : input.credential.trim();
   const serverId = newId();
   const credentialId = newId();
+  const storedCredential = env
+    ? await encryptSecret(env, credential, {
+        table: "credentials",
+        userId,
+        recordId: credentialId,
+      })
+    : credential;
   const sortOrder = await nextSortOrder(db, userId, groupId, groupId);
 
   await db.batch([
@@ -279,11 +427,14 @@ export async function createServer(
       .prepare(
         "INSERT INTO credentials (id, user_id, value) VALUES (?, ?, ?)",
       )
-      .bind(credentialId, userId, credential),
+      .bind(credentialId, userId, storedCredential),
     db
       .prepare(
-        `INSERT INTO servers (id, user_id, name, host, port, username, auth_type, credential_ref, group_id, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO servers (
+           id, user_id, name, host, port, username, auth_type, credential_ref,
+           group_id, sort_order, network_mode, network_profile_id,
+           jump_server_id, tailscale_ssh
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         serverId,
@@ -292,10 +443,14 @@ export async function createServer(
         input.host,
         input.port,
         input.username,
-        input.auth_type,
+        authType,
         credentialId,
         groupId,
         sortOrder,
+        networkMode,
+        networkProfileId,
+        jumpServerId,
+        tailscaleSsh ? 1 : 0,
       ),
   ]);
 
@@ -317,8 +472,13 @@ export async function updateServer(
     credential?: string;
     passphrase?: string;
     group_id?: string | null;
+    network_mode?: NetworkMode;
+    network_profile_id?: string | null;
+    jump_server_id?: string | null;
+    tailscale_ssh?: boolean;
   },
-): Promise<ServerPublic | null> {
+  env?: Env,
+): Promise<ServerPublicWithNetwork | null> {
   const existing = await getServer(db, userId, serverId);
   if (!existing) return null;
 
@@ -327,15 +487,42 @@ export async function updateServer(
     if (!group) throw new Error("group not found");
   }
 
+  const nextTailscaleSsh =
+    input.tailscale_ssh !== undefined
+      ? Boolean(input.tailscale_ssh)
+      : Boolean(existing.tailscale_ssh);
+  const nextAuthType: "password" | "private_key" = nextTailscaleSsh
+    ? "password"
+    : (input.auth_type ?? existing.auth_type);
+
+  const rawNetworkMode = input.network_mode ?? existing.network_mode ?? "direct";
+  const rawNetworkProfileId =
+    input.network_profile_id !== undefined
+      ? input.network_profile_id
+      : rawNetworkMode === "direct"
+        ? null
+        : (existing.network_profile_id ?? null);
+  const { networkMode, networkProfileId } = await validateNetworkSettings(
+    db,
+    userId,
+    rawNetworkMode,
+    rawNetworkProfileId,
+  );
+
+  const nextJumpServerId =
+    input.jump_server_id !== undefined
+      ? input.jump_server_id?.trim() || null
+      : (existing.jump_server_id ?? null);
+  await validateJumpServerChain(db, userId, serverId, nextJumpServerId);
+
   const statements: D1PreparedStatement[] = [];
-  const nextAuthType = input.auth_type ?? existing.auth_type;
 
   if (
     input.credential !== undefined ||
     input.passphrase !== undefined
   ) {
     const existingCredential =
-      (await getCredentialValue(db, userId, existing.credential_ref)) ?? "";
+      (await getCredentialValue(db, userId, existing.credential_ref, env)) ?? "";
     const merged = mergePrivateKeyCredential(
       existingCredential,
       input.credential,
@@ -343,10 +530,17 @@ export async function updateServer(
       nextAuthType,
     );
     if (merged !== undefined) {
+      const storedCredential = env
+        ? await encryptSecret(env, merged, {
+            table: "credentials",
+            userId,
+            recordId: existing.credential_ref,
+          })
+        : merged;
       statements.push(
         db
           .prepare("UPDATE credentials SET value = ? WHERE id = ? AND user_id = ?")
-          .bind(merged, existing.credential_ref, userId),
+          .bind(storedCredential, existing.credential_ref, userId),
       );
     }
   }
@@ -361,6 +555,10 @@ export async function updateServer(
           username = ?,
           auth_type = ?,
           group_id = ?,
+          network_mode = ?,
+          network_profile_id = ?,
+          jump_server_id = ?,
+          tailscale_ssh = ?,
           updated_at = datetime('now')
          WHERE id = ? AND user_id = ?`,
       )
@@ -369,8 +567,12 @@ export async function updateServer(
         input.host ?? existing.host,
         input.port ?? existing.port,
         input.username ?? existing.username,
-        input.auth_type ?? existing.auth_type,
+        nextAuthType,
         input.group_id !== undefined ? input.group_id : existing.group_id,
+        networkMode,
+        networkProfileId,
+        nextJumpServerId,
+        nextTailscaleSsh ? 1 : 0,
         serverId,
         userId,
       ),
@@ -394,30 +596,60 @@ export async function copyServer(
     auth_type: "password" | "private_key";
     group_id?: string | null;
     credential?: string;
+    network_mode?: NetworkMode;
+    network_profile_id?: string | null;
+    jump_server_id?: string | null;
+    tailscale_ssh?: boolean;
   },
-): Promise<ServerPublic> {
+  env?: Env,
+): Promise<ServerPublicWithNetwork> {
   const source = await getServer(db, userId, sourceId);
   if (!source) throw new Error("server not found");
 
-  let credential = input.credential?.trim();
-  if (!credential) {
+  const tailscaleSsh =
+    input.tailscale_ssh !== undefined
+      ? Boolean(input.tailscale_ssh)
+      : Boolean(source.tailscale_ssh);
+
+  let credential = input.credential?.trim() ?? "";
+  if (!credential && !tailscaleSsh) {
     credential =
-      (await getCredentialValue(db, userId, source.credential_ref)) ?? "";
+      (await getCredentialValue(db, userId, source.credential_ref, env)) ?? "";
     if (!credential) throw new Error("source credential not found");
   }
 
   const groupId =
     input.group_id !== undefined ? input.group_id : source.group_id;
+  const networkMode = input.network_mode ?? source.network_mode ?? "direct";
+  const networkProfileId =
+    input.network_profile_id !== undefined
+      ? input.network_profile_id
+      : networkMode === "direct"
+        ? null
+        : (source.network_profile_id ?? null);
+  const jumpServerId =
+    input.jump_server_id !== undefined
+      ? input.jump_server_id
+      : (source.jump_server_id ?? null);
 
-  return createServer(db, userId, {
-    name: input.name,
-    host: input.host,
-    port: input.port,
-    username: input.username,
-    auth_type: input.auth_type,
-    credential,
-    group_id: groupId,
-  });
+  return createServer(
+    db,
+    userId,
+    {
+      name: input.name,
+      host: input.host,
+      port: input.port,
+      username: input.username,
+      auth_type: tailscaleSsh ? "password" : input.auth_type,
+      credential,
+      group_id: groupId,
+      network_mode: networkMode,
+      network_profile_id: networkProfileId,
+      jump_server_id: jumpServerId,
+      tailscale_ssh: tailscaleSsh,
+    },
+    env,
+  );
 }
 
 export async function deleteServer(
@@ -593,11 +825,19 @@ export async function getCredentialValue(
   db: D1Database,
   userId: string,
   credentialRef: string,
+  env?: Env,
 ): Promise<string | null> {
   const row = await db
     .prepare("SELECT value FROM credentials WHERE id = ? AND user_id = ?")
     .bind(credentialRef, userId)
     .first<{ value: string }>();
 
-  return row?.value ?? null;
+  if (!row) return null;
+  if (!env) return row.value;
+
+  return decryptSecret(env, row.value, {
+    table: "credentials",
+    userId,
+    recordId: credentialRef,
+  });
 }

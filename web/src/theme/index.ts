@@ -8,15 +8,20 @@ export {
 export {
   BACKGROUND_MAX_BYTES,
   BACKGROUND_STORAGE_KEY,
+  GLASS_PRESET_DEFAULT,
+  GLASS_PRESET_OPTIONS,
+  GLASS_PRESET_STORAGE_KEY,
   GRID_MARGIN_DEFAULT,
   GRID_MARGIN_MAX,
   GRID_MARGIN_MIN,
   GRID_MARGIN_STORAGE_KEY,
   readImageFileAsDataUrl,
+  WIDGET_OPACITY_DEFAULT,
   WIDGET_OPACITY_MAX,
   WIDGET_OPACITY_MIN,
   WIDGET_OPACITY_STORAGE_KEY,
 } from "./personalization";
+export type { GlassPreset } from "./personalization";
 export type {
   CustomTerminalThemeColors,
   TerminalThemeColors,
