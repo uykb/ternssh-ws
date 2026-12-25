@@ -122,7 +122,7 @@ const DESTRUCTIVE_RULES: readonly RiskRule[] = [
   },
   {
     pattern:
-      /(?:^|[;&|(\n]\s*)(?:sudo\s+)?(?:docker\s+(?:system\s+prune\s+[^\n;|&]*-a|volume\s+prune|rm\s+-f|rmi\s+-f)|kubectl\s+delete\s+(?:namespace|ns|--all))\b/,
+      /(?:^|[;&|(\n]\s*)(?:sudo\s+)?(?:docker\s+(?:system\s+prune\s+[^\n;|&]*-a|volume\s+(?:prune|rm)|rm\s+-f|rmi\s+-f|compose\b[^\n;|&]*\bdown\b[^\n;|&]*(?:\s-v\b|--volumes\b))|kubectl\s+delete\s+(?:namespace|ns|--all))\b/,
     reason: "Destructive container or cluster deletion",
   },
   {

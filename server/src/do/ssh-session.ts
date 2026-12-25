@@ -72,10 +72,13 @@ function parseIdleTimeoutMs(raw?: string): number {
 export class SshSession extends DurableObject<Env> {
   private sshSession: SSHSession | null = null;
   private statusSession: SSHSession | null = null;
+  private execSession: SSHSession | null = null;
   private terminalWs: WebSocket | null = null;
   private sftpSockets = new Set<WebSocket>();
   private bootstrapping: Promise<void> | null = null;
   private statusBootstrapping: Promise<void> | null = null;
+  private execBootstrapping: Promise<void> | null = null;
+  private execChain: Promise<unknown> = Promise.resolve();
   private connectionConfig: SSHConnectionConfig | null = null;
   private serverRecord: ServerRecordWithNetwork | null = null;
   private activeSession: SessionRow | null = null;
@@ -117,6 +120,10 @@ export class SshSession extends DurableObject<Env> {
 
     if (parsed.channel === "status") {
       return this.handleStatus(session, request);
+    }
+
+    if (parsed.channel === "exec") {
+      return this.handleExec(session, request);
     }
 
     const upgradeHeader = request.headers.get("Upgrade");
@@ -343,6 +350,7 @@ export class SshSession extends DurableObject<Env> {
     this.connectionConfig = null;
     this.serverRecord = null;
     this.closeStatusSession(true);
+    this.closeExecSession();
     for (const sftpWs of this.sftpSockets) {
       try {
         sftpWs.close(1000, "Terminal session closed");
@@ -977,6 +985,163 @@ export class SshSession extends DurableObject<Env> {
     throw new Error(this.lastStatusHostKeyError ?? "状态采集连接未就绪");
   }
 
+  private closeExecSession(): void {
+    this.execSession?.close();
+    this.execSession = null;
+    this.execBootstrapping = null;
+  }
+
+  private async ensureExecSession(
+    sessionRow: SessionRow,
+    config: SSHConnectionConfig,
+  ): Promise<SSHSession> {
+    if (this.execSession?.isSSHReady()) return this.execSession;
+
+    if (this.execBootstrapping) {
+      await this.execBootstrapping;
+      if (this.execSession?.isSSHReady()) return this.execSession;
+    }
+
+    this.closeExecSession();
+    this.lastStatusHostKeyError = null;
+
+    this.execBootstrapping = (async () => {
+      const serverRecord = await this.resolveServerRecord(sessionRow);
+      if (!serverRecord) {
+        throw new Error("服务器配置不存在");
+      }
+
+      const networkMode: NetworkMode = isNetworkMode(serverRecord.network_mode)
+        ? serverRecord.network_mode
+        : "direct";
+      const socket = await dialServerTransport({
+        env: this.env,
+        db: this.env.DB,
+        userId: sessionRow.user_id,
+        serverId: serverRecord.id,
+        host: config.host,
+        port: config.port,
+        networkMode,
+        networkProfileId: serverRecord.network_profile_id ?? null,
+        jumpServerId: serverRecord.jump_server_id ?? null,
+        channel: "status",
+      });
+
+      const noopWs = {
+        send: () => {},
+        close: () => {},
+      } as unknown as WebSocket;
+
+      const strictVerify = this.env.STRICT_HOST_KEY_VERIFY !== "false";
+      const session = new SSHSession(
+        noopWs,
+        socket,
+        config,
+        strictVerify,
+        false,
+        undefined,
+        true,
+        (info) => this.verifyHostKeyForStatus(sessionRow, info),
+      );
+      this.execSession = session;
+      await session.startHandshake();
+
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        if (this.lastStatusHostKeyError) {
+          throw new Error(this.lastStatusHostKeyError);
+        }
+        if (session.isSSHReady()) return;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      throw new Error(this.lastStatusHostKeyError ?? "执行通道连接超时");
+    })();
+
+    try {
+      await this.execBootstrapping;
+    } finally {
+      this.execBootstrapping = null;
+    }
+
+    if (!this.execSession?.isSSHReady()) {
+      throw new Error("执行通道未就绪");
+    }
+    return this.execSession;
+  }
+
+  private async handleExec(
+    session: SessionRow,
+    request: Request,
+  ): Promise<Response> {
+    if (request.method !== "POST") {
+      return Response.json({ error: "Method not allowed" }, { status: 405 });
+    }
+    if (!this.sshSession?.isSSHReady()) {
+      return Response.json(
+        { error: "SSH 连接未就绪，请先连接终端会话" },
+        { status: 503 },
+      );
+    }
+
+    let payload: { command?: string; timeoutMs?: number };
+    try {
+      payload = (await request.json()) as {
+        command?: string;
+        timeoutMs?: number;
+      };
+    } catch {
+      return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
+    }
+
+    const command = typeof payload.command === "string" ? payload.command : "";
+    if (!command.trim()) {
+      return Response.json({ error: "command is required" }, { status: 400 });
+    }
+    const rawTimeout =
+      typeof payload.timeoutMs === "number" ? payload.timeoutMs : 15_000;
+    const timeoutMs = Math.max(1_000, Math.min(25_000, Math.round(rawTimeout)));
+
+    const run = this.execChain.then(async () => {
+      const config = await this.resolveConnectionConfig(session);
+      if (!config) {
+        throw new Error("服务器连接凭据不可用");
+      }
+      const execSsh = await this.ensureExecSession(session, config);
+      try {
+        return await execSsh.execCommand(command, timeoutMs);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (this.isRetriableStatusError(msg)) {
+          this.closeExecSession();
+          const retrySsh = await this.ensureExecSession(session, config);
+          return await retrySsh.execCommand(command, timeoutMs);
+        }
+        throw err;
+      }
+    });
+    this.execChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    try {
+      const result = await run;
+      return Response.json({
+        stdout: result.stdout,
+        stderr: result.stderr,
+        exitCode: result.exitCode,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Remote exec failed";
+      const status =
+        message.includes("主机指纹尚未确认") || message.includes("未就绪")
+          ? 503
+          : 500;
+      return Response.json({ error: message }, { status });
+    }
+  }
+
   private isRetriableStatusError(message: string): boolean {
     return (
       message.includes("open failed") ||
@@ -1061,6 +1226,7 @@ export class SshSession extends DurableObject<Env> {
       this.sshSession = null;
     }
     this.closeStatusSession(true);
+    this.closeExecSession();
 
     try {
       await this.ensureSshSession(ws, config, sessionRow);
@@ -1200,8 +1366,12 @@ export class SshSession extends DurableObject<Env> {
 
 function parseRequestUrl(
   url: string,
-): { sessionId: string; channel: "terminal" | "sftp" | "status" } | null {
+): { sessionId: string; channel: "terminal" | "sftp" | "status" | "exec" } | null {
   const pathname = new URL(url).pathname;
+  const execMatch = pathname.match(/\/sessions\/([^/]+)\/exec$/);
+  if (execMatch?.[1]) {
+    return { sessionId: execMatch[1], channel: "exec" };
+  }
   const statusMatch = pathname.match(/\/sessions\/([^/]+)\/status$/);
   if (statusMatch?.[1]) {
     return { sessionId: statusMatch[1], channel: "status" };

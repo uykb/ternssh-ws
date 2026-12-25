@@ -184,7 +184,7 @@ function createMigratedSqliteDb() {
     `Expected at least 11 migrations, found ${migrationFiles.length}`,
   );
   assert.equal(migrationFiles[0].slice(0, 4), "0001");
-  assert.equal(migrationFiles[migrationFiles.length - 1].slice(0, 4), "0011");
+  assert.equal(migrationFiles[migrationFiles.length - 1].slice(0, 4), "0013");
 
   for (const file of migrationFiles) {
     const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
@@ -194,11 +194,11 @@ function createMigratedSqliteDb() {
   return { sqlite, db: createD1Adapter(sqlite), migrationFiles };
 }
 
-console.log("\n=== 1. SQLite Migrations (0001-0011, foreign_keys=ON) ===");
+console.log("\n=== 1. SQLite Migrations (0001-0013, foreign_keys=ON) ===");
 
-await test("All migrations 0001-0011 apply cleanly with PRAGMA foreign_keys = ON", async () => {
+await test("All migrations 0001-0013 apply cleanly with PRAGMA foreign_keys = ON", async () => {
   const { sqlite, migrationFiles } = createMigratedSqliteDb();
-  assert.equal(migrationFiles.length, 11);
+  assert.equal(migrationFiles.length, 13);
 
   const tables = sqlite
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -217,6 +217,9 @@ await test("All migrations 0001-0011 apply cleanly with PRAGMA foreign_keys = ON
     "audit_logs",
     "user_ai_profiles",
     "network_profiles",
+    "compose_templates",
+    "env_secret_sets",
+    "gocker_connections",
     "workspaces",
     "workspace_members",
     "rbac_grants",
@@ -789,6 +792,164 @@ await test("extractAndStripOsc7 strips native OSC 7 sequences and preserves plai
   const plainRes = extractAndStripOsc7("Welcome to Alpine!\r\n\r\nsg-server:~# ");
   assert.equal(plainRes.cwd, null);
   assert.equal(plainRes.output, "Welcome to Alpine!\r\n\r\nsg-server:~# ");
+});
+
+await test("encryptSecretStrict is fail-closed without CREDENTIAL_MASTER_KEYS", async () => {
+  const { encryptSecretStrict, EnvelopeEncryptionRequiredError, decryptSecret } =
+    await import("../src/lib/crypto-envelope.ts");
+  await assert.rejects(
+    () =>
+      encryptSecretStrict({}, "secret-val", {
+        table: "env_secret_sets",
+        userId: "u1",
+        recordId: "r1",
+      }),
+    (err) => err instanceof EnvelopeEncryptionRequiredError,
+  );
+  const keyEnv = {
+    CREDENTIAL_MASTER_KEYS: JSON.stringify({
+      k1: Buffer.alloc(32, 7).toString("base64"),
+    }),
+  };
+  const ct = await encryptSecretStrict(keyEnv, "secret-val", {
+    table: "env_secret_sets",
+    userId: "u1",
+    recordId: "r1",
+  });
+  assert.ok(ct.startsWith("enc:v1:k1:"));
+  const pt = await decryptSecret(keyEnv, ct, {
+    table: "env_secret_sets",
+    userId: "u1",
+    recordId: "r1",
+  });
+  assert.equal(pt, "secret-val");
+});
+
+await test("docker-run-parser converts valid commands and rejects unknown flags", async () => {
+  const { convertDockerRunToCompose } = await import(
+    "../src/lib/docker-run-parser.ts"
+  );
+  const res = convertDockerRunToCompose(
+    `docker run -d --name myredis -p 127.0.0.1:6379:6379 -v redisdata:/data -e REDIS_PASS="abc" --restart unless-stopped valkey/valkey:8-alpine`,
+  );
+  assert.equal(res.serviceName, "myredis");
+  assert.equal(res.image, "valkey/valkey:8-alpine");
+  assert.deepEqual(res.envKeys, ["REDIS_PASS"]);
+  assert.ok(res.composeYaml.includes("services:"));
+  assert.ok(res.composeYaml.includes("redisdata:/data"));
+  assert.ok(res.composeYaml.includes("volumes:"));
+
+  assert.throws(
+    () => convertDockerRunToCompose("docker run --bogus-flag nginx:alpine"),
+    /Unsupported docker run flag/,
+  );
+});
+
+await test("docker-ops validates paths/refs, parses overview, masks inspect env, flags down -v", async () => {
+  const {
+    validateDockerRef,
+    validateRemoteDir,
+    buildComposeActionCommand,
+    parseDockerOverviewOutput,
+    buildContainerInspectSummary,
+    parseJobStatusOutput,
+  } = await import("../src/lib/docker-ops.ts");
+
+  assert.equal(validateDockerRef("web_app-1.0"), "web_app-1.0");
+  assert.throws(() => validateDockerRef("bad;rm -rf /"));
+  assert.throws(() => validateRemoteDir("/opt/../etc"));
+
+  const downVolCmd = buildComposeActionCommand({
+    project: "demo",
+    workDir: "/opt/stacks/demo",
+    action: "down_volumes",
+  });
+  assert.equal(assessCommandRisk(downVolCmd).riskLevel, "destructive");
+
+  const overview = parseDockerOverviewOutput(
+    `__TERNSSH_COMPOSE__\n[{"Name":"demo","Status":"running(1)","ConfigFiles":"/opt/stacks/demo/compose.yaml"}]\n__TERNSSH_IMAGES__\n{"ID":"abc123","Repository":"nginx","Tag":"alpine","Size":"40MB","CreatedSince":"2 days ago"}\n__TERNSSH_VOLUMES__\n{"Name":"pgdata","Driver":"local","Mountpoint":"/var/lib/docker/volumes/pgdata","Scope":"local"}\n__TERNSSH_NETWORKS__\n{"ID":"net1","Name":"bridge","Driver":"bridge","Scope":"local"}\n`,
+  );
+  assert.equal(overview.composeStacks.length, 1);
+  assert.equal(overview.composeStacks[0].workDir, "/opt/stacks/demo");
+  assert.equal(overview.images[0].repository, "nginx");
+  assert.equal(overview.volumes[0].name, "pgdata");
+
+  const summary = buildContainerInspectSummary(
+    JSON.stringify([
+      {
+        Id: "1234567890abcdef",
+        Name: "/api",
+        Config: { Image: "node:20", Env: ["SECRET_TOKEN=supersecret", "PORT=3000"] },
+        State: { Status: "running", Running: true, Health: { Status: "healthy" } },
+        HostConfig: { RestartPolicy: { Name: "unless-stopped" } },
+        NetworkSettings: { Ports: { "3000/tcp": [{ HostIp: "127.0.0.1", HostPort: "3000" }] }, Networks: { bridge: {} } },
+        Mounts: [{ Source: "/data", Destination: "/app/data", Mode: "rw", Type: "bind" }],
+      },
+    ]),
+  );
+  assert.equal(summary.name, "api");
+  assert.equal(summary.envKeys[0].key, "SECRET_TOKEN");
+  assert.equal(summary.envKeys[0].masked, "***");
+  assert.ok(!JSON.stringify(summary).includes("supersecret"));
+
+  const job = parseJobStatusOutput("job12345", "EXIT:0\n__LOG__\nContainer started\n");
+  assert.equal(job.state, "done");
+  assert.equal(job.exitCode, 0);
+  assert.ok(job.logTail.includes("Container started"));
+});
+
+await test("gocker-client parses HTTP/1.1 chunked stream and builds safe bootstrap/curl commands", async () => {
+  const {
+    requestOverDuplexStream,
+    buildLoopbackCurlCommand,
+    parseLoopbackCurlOutput,
+    buildGockerBootstrapScript,
+  } = await import("../src/lib/gocker-client.ts");
+
+  const bodyPart1 = '{"apps":';
+  const bodyPart2 = '[{"id":"a1","name":"demo","status":"running"}]}';
+  const rawResp =
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n" +
+    `${bodyPart1.length.toString(16)}\r\n${bodyPart1}\r\n` +
+    `${bodyPart2.length.toString(16)}\r\n${bodyPart2}\r\n` +
+    "0\r\n\r\n";
+
+  const fakeStream = {
+    readable: new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(rawResp));
+        controller.close();
+      },
+    }),
+    writable: new WritableStream({ write() {} }),
+    close: async () => {},
+  };
+
+  const resp = await requestOverDuplexStream(fakeStream, {
+    method: "GET",
+    path: "/api/v1/apps",
+    hostHeader: "127.0.0.1:8080",
+    headers: { "X-Gocker": "1" },
+  });
+  assert.equal(resp.status, 200);
+  assert.equal(JSON.parse(resp.body).apps[0].id, "a1");
+
+  const curlCmd = buildLoopbackCurlCommand({
+    endpointUrl: "http://127.0.0.1:8080",
+    method: "GET",
+    path: "/healthz",
+    token: "gkr_topsecret",
+  });
+  assert.ok(!curlCmd.includes("gkr_topsecret"));
+  assert.deepEqual(parseLoopbackCurlOutput('{"ok":true}\n__HTTP__:200'), {
+    status: 200,
+    body: '{"ok":true}',
+  });
+
+  const script = buildGockerBootstrapScript({ version: "v0.3.3" });
+  assert.ok(script.includes("sha256sum -c -"));
+  assert.ok(script.includes("127.0.0.1:8080"));
+  assert.ok(!/curl[^\n|]*\|\s*(?:sh|bash)/.test(script));
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

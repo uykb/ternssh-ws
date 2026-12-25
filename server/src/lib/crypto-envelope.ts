@@ -166,6 +166,30 @@ export function isEncryptedEnvelope(value: string): boolean {
   return typeof value === "string" && value.startsWith(ENVELOPE_PREFIX);
 }
 
+export class EnvelopeEncryptionRequiredError extends Error {
+  constructor(
+    message = "CREDENTIAL_MASTER_KEYS must be configured before storing encrypted secrets",
+  ) {
+    super(message);
+    this.name = "EnvelopeEncryptionRequiredError";
+  }
+}
+
+/**
+ * Fail-closed variant for new secret vaults (env sets, Gocker API tokens).
+ * Never silently falls back to plaintext.
+ */
+export async function encryptSecretStrict(
+  env: Env,
+  plaintext: string,
+  ctx: EnvelopeContext,
+): Promise<string> {
+  if (!isEnvelopeEncryptionEnabled(env)) {
+    throw new EnvelopeEncryptionRequiredError();
+  }
+  return encryptSecret(env, plaintext, ctx);
+}
+
 export async function encryptSecret(
   env: Env,
   plaintext: string,
